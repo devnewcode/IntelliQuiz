@@ -9,6 +9,7 @@ import AIGenerator from '../components/admin/AIGenerator'
 import BulkQuestionImporter from '../components/admin/BulkQuestionImporter'
 import QuestionEditor from '../components/admin/QuestionEditor'
 import AdminQuizList from '../components/admin/AdminQuizList'
+import AdminCopilot from '../components/admin/AdminCopilot'
 
 export default function Admin() {
   const { user, loading, logout } = useAuth()
@@ -618,6 +619,8 @@ export default function Admin() {
 
         </div>
       )}
+
+      <AdminCopilot onQuizUpdated={fetchQuizzes} />
 
     </div>
   )
