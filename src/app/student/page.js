@@ -276,7 +276,7 @@ export default function Student() {
 
   if (!user || user.role !== 'student') return (
     <div className={styles.container}>
-      <div className={styles.alertError}>Access denied.</div>
+      <div className={styles.loading}>Redirecting...</div>
     </div>
   )
 

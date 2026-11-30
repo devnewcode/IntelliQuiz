@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
           localStorage.setItem('token', data.token)
         }
         setUser(data.user)
-        return { success: true }
+        return { success: true, user: data.user }
       } else {
         return { success: false, error: data.message }
       }
@@ -83,7 +83,7 @@ export function AuthProvider({ children }) {
           localStorage.setItem('token', data.token)
         }
         setUser(data.user)
-        return { success: true }
+        return { success: true, user: data.user }
       } else {
         return { success: false, error: data.message }
       }

@@ -106,7 +106,10 @@ export default function Results() {
   if (!user) {
     return (
       <div className={styles.container}>
-        <div className={styles.error}>Access denied. Please login.</div>
+        <div className={styles.loadingContainer}>
+        <div className={styles.spinner}></div>
+        <p>Redirecting...</p>
+      </div>
       </div>
     )
   }

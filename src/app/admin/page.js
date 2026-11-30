@@ -11,7 +11,12 @@ import QuestionEditor from '../components/admin/QuestionEditor'
 import AdminQuizList from '../components/admin/AdminQuizList'
 
 export default function Admin() {
-  const { user, loading } = useAuth()
+  const { user, loading, logout } = useAuth()
+
+  const handleLogout = async () => {
+    await logout()
+    router.replace('/')
+  }
   const router = useRouter()
 
   const [activeTab, setActiveTab] = useState('manage') // 'manage' | 'create'
@@ -250,9 +255,7 @@ export default function Admin() {
   if (!user || (user.role !== 'admin' && user.role !== 'superadmin')) {
     return (
       <div className={styles.container}>
-        <div className={`${styles.alert} ${styles.alertError}`}>
-          Access denied. Admin privileges required.
-        </div>
+        <div className={styles.loading}>Redirecting...</div>
       </div>
     )
   }
@@ -283,14 +286,14 @@ export default function Admin() {
         </div>
         <div className={styles.headerActions}>
           <span className={styles.userName}>{user.name} ({user.role})</span>
-          <button className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => router.push('/')}>
-            Home
-          </button>
           <button className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => router.push('/multiplayer/host')}>
             Host Live
           </button>
           <button className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => router.push('/results')}>
             Results
+          </button>
+          <button className={`${styles.btn} ${styles.btnDanger}`} onClick={handleLogout}>
+            Logout
           </button>
         </div>
       </div>
