@@ -539,11 +539,12 @@ export async function executeTool(name, args, { userId, role }) {
         const attemptCount = await Result.countDocuments({ quiz: quiz._id })
         return {
           requiresConfirmation: true,
+          action: 'confirmDeleteQuiz',
           quizTitle: quiz.title,
           quizCode: quiz.quizCode,
           questionCount: quiz.questions?.length || 0,
           attemptCount,
-          message: `Warning: You are about to permanently delete "${quiz.title}" (${quiz.quizCode}) with ${quiz.questions?.length || 0} questions and ${attemptCount} student attempts. Please reply with "confirm" to proceed.`
+          message: `Warning: You are about to permanently delete "${quiz.title}" (${quiz.quizCode}) with ${quiz.questions?.length || 0} questions and ${attemptCount} student attempts.`
         }
       }
 
@@ -553,6 +554,7 @@ export async function executeTool(name, args, { userId, role }) {
       return {
         success: true,
         deleted: true,
+        quizCode: code,
         message: `Quiz "${quiz.title}" (${quiz.quizCode}) and its associated results have been permanently deleted.`
       }
     }
@@ -648,11 +650,12 @@ export async function executeTool(name, args, { userId, role }) {
       if (!args.confirmed) {
         return {
           requiresConfirmation: true,
+          action: 'confirmRemoveQuestion',
           quizTitle: quiz.title,
           quizCode: quiz.quizCode,
           questionNumber: qNum,
           questionText: targetQ.question,
-          message: `Warning: You are about to remove question ${qNum} ("${targetQ.question}") from "${quiz.title}". Please reply with "confirm" to proceed.`
+          message: `Warning: You are about to remove question ${qNum} ("${targetQ.question}") from "${quiz.title}".`
         }
       }
 
@@ -691,8 +694,14 @@ export async function executeTool(name, args, { userId, role }) {
           : 0
       }))
 
+      // Strip any accidental code prefix like [AB12CD] or AB12CD - from title
+      let cleanTitle = title.trim()
+        .replace(/^(\[[A-Z0-9_-]+\]|[A-Z0-9]{4,8}\s*[:-]\s*)/i, '')
+        .trim()
+      if (!cleanTitle) cleanTitle = title.trim()
+
       const created = await Quiz.create({
-        title: title.trim(),
+        title: cleanTitle,
         category: category?.trim() || 'General',
         difficulty: ['easy', 'medium', 'hard'].includes(difficulty?.toLowerCase())
           ? difficulty.toLowerCase()
@@ -706,9 +715,12 @@ export async function executeTool(name, args, { userId, role }) {
 
       return {
         success: true,
+        action: 'quizCreated',
         quizId: created._id.toString(),
         quizCode: created.quizCode,
         title: created.title,
+        category: created.category,
+        difficulty: created.difficulty,
         questionCount: formattedQuestions.length,
         message: `Quiz "${created.title}" was created successfully with code ${created.quizCode}.`
       }

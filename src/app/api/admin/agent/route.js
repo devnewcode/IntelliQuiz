@@ -14,11 +14,15 @@ PRIVACY-FIRST ARCHITECTURE:
 - You do NOT look up or output individual student names, usernames, or emails.
 - When asked about performance, focus on macro trends: question difficulty breakdowns, error rates, score distribution brackets, and pass/fail ratios.
 
+QUIZ CREATION RULES:
+- When creating a quiz with createQuizDraft, provide ONLY the clean topic/title (e.g. "Web Development Basics" or "React Hooks").
+- NEVER prepend or append the quiz code, random letters, IDs, or brackets (e.g. DO NOT write "WD101 - Web Dev" or "[WD101] Web Dev"). The system generates and attaches the quiz code independently.
+
 HUMAN-IN-THE-LOOP (SAFETY CONFIRMATION):
 - Destructive actions (deleteQuiz, removeQuestionFromQuiz) must NEVER be performed silently.
 - If the user asks to delete a quiz or remove a question, call the tool first with confirmed: false. The tool will return a confirmation prompt with affected counts.
-- Relate that warning to the user and explicitly ask: "Are you sure you want to proceed? Please reply with 'confirm' to execute."
-- Only call the tool with confirmed: true when the user clearly says "confirm", "yes", or "proceed".
+- Explain the warning clearly to the user.
+- Only call the tool with confirmed: true when the user clearly says "confirm", "yes", or clicks the confirmation button.
 
 AVAILABLE TOOLS:
 - getOverviewStats: High-level platform counts and submission aggregates.
@@ -86,6 +90,7 @@ export async function POST(request) {
     let response = await chat.sendMessage({ message: message.trim() })
 
     const toolsUsed = []
+    let actionCard = null
     let loopCount = 0
     const MAX_TOOL_ROUNDS = 5
 
@@ -100,6 +105,28 @@ export async function POST(request) {
           userId: decoded.id,
           role: decoded.role
         })
+
+        if (toolOutput?.action === 'confirmDeleteQuiz' || toolOutput?.requiresConfirmation) {
+          actionCard = {
+            type: 'confirmDelete',
+            quizCode: toolOutput.quizCode,
+            quizTitle: toolOutput.quizTitle,
+            questionCount: toolOutput.questionCount,
+            attemptCount: toolOutput.attemptCount,
+            questionNumber: toolOutput.questionNumber,
+            questionText: toolOutput.questionText,
+            message: toolOutput.message
+          }
+        } else if (toolOutput?.action === 'quizCreated') {
+          actionCard = {
+            type: 'quizCreated',
+            title: toolOutput.title,
+            quizCode: toolOutput.quizCode,
+            category: toolOutput.category,
+            difficulty: toolOutput.difficulty,
+            questionCount: toolOutput.questionCount
+          }
+        }
       } catch (err) {
         console.error(`Tool execution error [${call.name}]:`, err)
         toolOutput = { error: err.message || 'Execution failed' }
@@ -121,6 +148,7 @@ export async function POST(request) {
       success: true,
       reply: response.text || 'Action completed.',
       toolsUsed,
+      actionCard,
       modelUsed: GEMINI_MODEL
     })
   } catch (error) {

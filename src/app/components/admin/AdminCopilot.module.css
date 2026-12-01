@@ -332,3 +332,112 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* ── Action Cards (Generative UI) ── */
+.actionCard {
+  margin-top: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.confirmCard {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.cardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cardTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  margin: 0;
+}
+
+.cardWarningTitle {
+  color: #f87171;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.cardSubtitle {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.65);
+  margin: 0;
+}
+
+.cardCodeBadge {
+  background: rgba(99, 102, 241, 0.2);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: #a5b4fc;
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  letter-spacing: 0.04em;
+}
+
+.cardActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.cardBtnPrimary {
+  background: var(--grad-primary, linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%));
+  color: #fff;
+  border: none;
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.cardBtnPrimary:hover {
+  opacity: 0.9;
+}
+
+.cardBtnDanger {
+  background: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.cardBtnDanger:hover {
+  background: #b91c1c;
+}
+
+.cardBtnSecondary {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.cardBtnSecondary:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
