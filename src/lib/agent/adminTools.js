@@ -9,6 +9,54 @@ function generateQuizCode() {
   return Math.random().toString(36).substring(2, 8).toUpperCase()
 }
 
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function formatQuizCode(quiz) {
+  return quiz?.quizCode?.trim() || 'No code assigned'
+}
+
+async function findQuizByIdentifier(ownerFilter, identifier) {
+  const target = identifier?.trim()
+  if (!target) return null
+
+  const byCode = await Quiz.findOne({ ...ownerFilter, quizCode: target.toUpperCase() })
+  if (byCode) return byCode
+
+  const safeRegex = new RegExp(escapeRegex(target), 'i')
+  return Quiz.findOne({ ...ownerFilter, title: safeRegex })
+}
+
+function computeQuizQuestionStats(quiz, results) {
+  return (quiz.questions || []).map((q, qIndex) => {
+    const qId = String(q._id)
+    let incorrectCount = 0
+    let correctCount = 0
+
+    for (const res of results) {
+      const ans =
+        res.answers?.find((a) => String(a.questionId) === qId) ||
+        res.answers?.[qIndex]
+      if (ans) {
+        if (ans.isCorrect) correctCount++
+        else incorrectCount++
+      }
+    }
+
+    const answeredCount = correctCount + incorrectCount
+    const failureRate = answeredCount > 0 ? Math.round((incorrectCount / answeredCount) * 100) : 0
+
+    return {
+      questionNumber: qIndex + 1,
+      questionText: q.question,
+      failureRatePercent: failureRate,
+      correctSubmissions: correctCount,
+      incorrectSubmissions: incorrectCount
+    }
+  })
+}
+
 export const functionDeclarations = [
   {
     name: 'getOverviewStats',
@@ -50,16 +98,15 @@ export const functionDeclarations = [
   },
   {
     name: 'getQuestionDifficultyBreakdown',
-    description: 'Analyze question-level error rates for a specific quiz to identify which questions students struggle with the most (hardest questions).',
+    description: 'Analyze question-level error rates to identify which questions and concepts students fail the most. Provide quizTitleOrCode for a specific quiz, or omit it to analyze across ALL quizzes.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz.'
+          description: 'Optional 6-character quiz code (e.g. "AB12CD") or quiz title snippet. Omit to analyze failing concepts across all quizzes.'
         }
-      },
-      required: ['quizCode']
+      }
     }
   },
   {
@@ -68,12 +115,12 @@ export const functionDeclarations = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz.'
+          description: 'The 6-character code or title of the quiz.'
         }
       },
-      required: ['quizCode']
+      required: ['quizTitleOrCode']
     }
   },
   {
@@ -308,7 +355,7 @@ export async function executeTool(name, args, { userId, role }) {
         count: quizzes.length,
         quizzes: quizzes.map((q) => ({
           title: q.title,
-          quizCode: q.quizCode,
+          quizCode: formatQuizCode(q),
           category: q.category,
           difficulty: q.difficulty,
           timeLimit: q.timeLimit,
@@ -324,13 +371,7 @@ export async function executeTool(name, args, { userId, role }) {
       const target = args.quizTitleOrCode?.trim()
 
       if (target) {
-        const quiz = await Quiz.findOne({
-          ...ownerFilter,
-          $or: [
-            { quizCode: target.toUpperCase() },
-            { title: { $regex: target, $options: 'i' } }
-          ]
-        })
+        const quiz = await findQuizByIdentifier(ownerFilter, target)
 
         if (!quiz) {
           return { error: `No quiz found matching "${target}".` }
@@ -341,7 +382,7 @@ export async function executeTool(name, args, { userId, role }) {
         if (results.length === 0) {
           return {
             title: quiz.title,
-            quizCode: quiz.quizCode,
+            quizCode: formatQuizCode(quiz),
             totalAttempts: 0,
             message: 'No student submissions recorded for this quiz yet.'
           }
@@ -353,7 +394,7 @@ export async function executeTool(name, args, { userId, role }) {
 
         return {
           title: quiz.title,
-          quizCode: quiz.quizCode,
+          quizCode: formatQuizCode(quiz),
           totalAttempts: results.length,
           averageScorePercent: avg,
           highestScorePercent: Math.max(...scores),
@@ -401,71 +442,96 @@ export async function executeTool(name, args, { userId, role }) {
     }
 
     case 'getQuestionDifficultyBreakdown': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
+      const target = (args.quizTitleOrCode || args.quizCode)?.trim()
 
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz "${code}" not found.` }
+      if (target) {
+        const quiz = await findQuizByIdentifier(ownerFilter, target)
+        if (!quiz) return { error: `Quiz matching "${target}" not found.` }
 
-      const results = await Result.find({ quiz: quiz._id }).select('answers')
-      if (results.length === 0) {
-        return {
-          quizTitle: quiz.title,
-          quizCode: quiz.quizCode,
-          totalAttempts: 0,
-          message: 'No student submissions recorded yet to analyze question difficulty.'
-        }
-      }
-
-      const totalAttempts = results.length
-      const questionStats = quiz.questions.map((q, qIndex) => {
-        let incorrectCount = 0
-        let correctCount = 0
-
-        for (const res of results) {
-          const ans = res.answers?.[qIndex]
-          if (ans) {
-            if (ans.isCorrect) correctCount++
-            else incorrectCount++
+        const results = await Result.find({ quiz: quiz._id }).select('answers')
+        if (results.length === 0) {
+          return {
+            quizTitle: quiz.title,
+            quizCode: formatQuizCode(quiz),
+            totalAttempts: 0,
+            message: 'No student submissions recorded yet to analyze question difficulty.'
           }
         }
 
-        const answeredCount = correctCount + incorrectCount
-        const failureRate = answeredCount > 0 ? Math.round((incorrectCount / answeredCount) * 100) : 0
+        const questionStats = computeQuizQuestionStats(quiz, results)
+        questionStats.sort((a, b) => b.failureRatePercent - a.failureRatePercent)
 
         return {
-          questionNumber: qIndex + 1,
-          questionText: q.question,
-          failureRatePercent: failureRate,
-          correctSubmissions: correctCount,
-          incorrectSubmissions: incorrectCount
+          quizTitle: quiz.title,
+          quizCode: formatQuizCode(quiz),
+          totalAttempts: results.length,
+          hardestQuestions: questionStats.slice(0, 5),
+          allQuestions: questionStats
         }
-      })
+      }
 
-      // Sort by failure rate descending (hardest first)
-      questionStats.sort((a, b) => b.failureRatePercent - a.failureRatePercent)
+      const quizzes = await Quiz.find(ownerFilter).select('title quizCode category questions')
+      if (quizzes.length === 0) {
+        return { message: 'No quizzes found.' }
+      }
+
+      const quizIds = quizzes.map((q) => q._id)
+      const allResults = await Result.find({ quiz: { $in: quizIds } }).select('quiz answers')
+      if (allResults.length === 0) {
+        return {
+          quizzesAnalyzed: quizzes.length,
+          totalAttempts: 0,
+          message: 'No student submissions recorded across any quiz yet.'
+        }
+      }
+
+      const resultsByQuiz = new Map()
+      for (const r of allResults) {
+        const key = String(r.quiz)
+        if (!resultsByQuiz.has(key)) resultsByQuiz.set(key, [])
+        resultsByQuiz.get(key).push(r)
+      }
+
+      const combinedStats = []
+      for (const quiz of quizzes) {
+        const quizResults = resultsByQuiz.get(String(quiz._id)) || []
+        if (quizResults.length === 0) continue
+
+        const stats = computeQuizQuestionStats(quiz, quizResults)
+        for (const s of stats) {
+          if (s.correctSubmissions + s.incorrectSubmissions > 0) {
+            combinedStats.push({
+              quizTitle: quiz.title,
+              quizCode: formatQuizCode(quiz),
+              category: quiz.category,
+              totalQuizAttempts: quizResults.length,
+              ...s
+            })
+          }
+        }
+      }
+
+      combinedStats.sort((a, b) => b.failureRatePercent - a.failureRatePercent)
 
       return {
-        quizTitle: quiz.title,
-        quizCode: quiz.quizCode,
-        totalAttempts,
-        hardestQuestions: questionStats.slice(0, 5),
-        allQuestions: questionStats
+        quizzesWithSubmissions: resultsByQuiz.size,
+        totalSubmissionsAnalyzed: allResults.length,
+        hardestQuestionsAcrossAllQuizzes: combinedStats.slice(0, 10)
       }
     }
 
     case 'getScoreDistribution': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
+      const target = (args.quizTitleOrCode || args.quizCode)?.trim()
+      if (!target) return { error: 'Quiz title or code is required.' }
 
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz "${code}" not found.` }
+      const quiz = await findQuizByIdentifier(ownerFilter, target)
+      if (!quiz) return { error: `Quiz matching "${target}" not found.` }
 
       const results = await Result.find({ quiz: quiz._id }).select('score')
       if (results.length === 0) {
         return {
           quizTitle: quiz.title,
-          quizCode: quiz.quizCode,
+          quizCode: formatQuizCode(quiz),
           totalAttempts: 0,
           message: 'No submissions yet for score distribution analysis.'
         }
@@ -483,7 +549,7 @@ export async function executeTool(name, args, { userId, role }) {
 
       return {
         quizTitle: quiz.title,
-        quizCode: quiz.quizCode,
+        quizCode: formatQuizCode(quiz),
         totalAttempts: scores.length,
         medianScorePercent: median,
         passCount: scores.filter((s) => s >= 50).length,

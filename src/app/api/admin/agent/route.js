@@ -27,9 +27,9 @@ HUMAN-IN-THE-LOOP (SAFETY CONFIRMATION):
 AVAILABLE TOOLS:
 - getOverviewStats: High-level platform counts and submission aggregates.
 - listQuizzes: Filter and inspect existing quizzes (title, code, questions count, timer, visibility).
-- getQuizAnalytics: Pass rates, attempt counts, and score averages per quiz or overall.
-- getQuestionDifficultyBreakdown: Pinpoints which specific questions in a quiz had the highest student error rate.
-- getScoreDistribution: Score brackets (90-100%, 70-89%, 50-69%, <50%) and pass/fail numbers.
+- getQuizAnalytics: Pass rates, attempt counts, and score averages per quiz (by title or code) or overall.
+- getQuestionDifficultyBreakdown: Pinpoints which specific questions/concepts had the highest student error rate (for one quiz by title or code, or across all quizzes when omitted).
+- getScoreDistribution: Score brackets (90-100%, 70-89%, 50-69%, <50%) and pass/fail numbers (by title or code).
 - getRecentResults: Anonymous recent submission timestamps and scores.
 - toggleQuizStatus: Activate or deactivate a quiz.
 - deleteQuiz: Delete a quiz (guarded by confirmation).
@@ -41,6 +41,7 @@ AVAILABLE TOOLS:
 
 Guidelines:
 - Maintain conversational context across multiple turns.
+- If a quiz has "No code assigned" for quizCode, NEVER invent or guess a quiz code—refer to it by its exact title and pass the title to analytics tools.
 - Provide clear, professional answers with concise bullet points or markdown tables.
 - Never output raw tool function names or schemas.`
 
@@ -92,61 +93,70 @@ export async function POST(request) {
     const toolsUsed = []
     let actionCard = null
     let loopCount = 0
-    const MAX_TOOL_ROUNDS = 5
+    const MAX_TOOL_ROUNDS = 8
 
     while (response.functionCalls && response.functionCalls.length > 0 && loopCount < MAX_TOOL_ROUNDS) {
       loopCount++
-      const call = response.functionCalls[0]
-      toolsUsed.push({ name: call.name, args: call.args })
+      const functionResponses = []
 
-      let toolOutput
-      try {
-        toolOutput = await executeTool(call.name, call.args || {}, {
-          userId: decoded.id,
-          role: decoded.role
-        })
+      for (const call of response.functionCalls) {
+        toolsUsed.push({ name: call.name, args: call.args })
 
-        if (toolOutput?.action === 'confirmDeleteQuiz' || toolOutput?.requiresConfirmation) {
-          actionCard = {
-            type: 'confirmDelete',
-            quizCode: toolOutput.quizCode,
-            quizTitle: toolOutput.quizTitle,
-            questionCount: toolOutput.questionCount,
-            attemptCount: toolOutput.attemptCount,
-            questionNumber: toolOutput.questionNumber,
-            questionText: toolOutput.questionText,
-            message: toolOutput.message
-          }
-        } else if (toolOutput?.action === 'quizCreated') {
-          actionCard = {
-            type: 'quizCreated',
-            title: toolOutput.title,
-            quizCode: toolOutput.quizCode,
-            category: toolOutput.category,
-            difficulty: toolOutput.difficulty,
-            questionCount: toolOutput.questionCount
-          }
-        }
-      } catch (err) {
-        console.error(`Tool execution error [${call.name}]:`, err)
-        toolOutput = { error: err.message || 'Execution failed' }
-      }
+        let toolOutput
+        try {
+          toolOutput = await executeTool(call.name, call.args || {}, {
+            userId: decoded.id,
+            role: decoded.role
+          })
 
-      response = await chat.sendMessage({
-        message: [
-          {
-            functionResponse: {
-              name: call.name,
-              response: toolOutput
+          if (toolOutput?.action === 'confirmDeleteQuiz' || toolOutput?.requiresConfirmation) {
+            actionCard = {
+              type: 'confirmDelete',
+              quizCode: toolOutput.quizCode,
+              quizTitle: toolOutput.quizTitle,
+              questionCount: toolOutput.questionCount,
+              attemptCount: toolOutput.attemptCount,
+              questionNumber: toolOutput.questionNumber,
+              questionText: toolOutput.questionText,
+              message: toolOutput.message
+            }
+          } else if (toolOutput?.action === 'quizCreated') {
+            actionCard = {
+              type: 'quizCreated',
+              title: toolOutput.title,
+              quizCode: toolOutput.quizCode,
+              category: toolOutput.category,
+              difficulty: toolOutput.difficulty,
+              questionCount: toolOutput.questionCount
             }
           }
-        ]
+        } catch (err) {
+          console.error(`Tool execution error [${call.name}]:`, err)
+          toolOutput = { error: err.message || 'Execution failed' }
+        }
+
+        functionResponses.push({
+          functionResponse: {
+            name: call.name,
+            response: toolOutput
+          }
+        })
+      }
+
+      response = await chat.sendMessage({ message: functionResponses })
+    }
+
+    let replyText = response.text?.trim()
+    if (!replyText && toolsUsed.length > 0) {
+      const summaryResponse = await chat.sendMessage({
+        message: 'Summarize your findings based on the tool data already retrieved.'
       })
+      replyText = summaryResponse.text?.trim()
     }
 
     return NextResponse.json({
       success: true,
-      reply: response.text || 'Action completed.',
+      reply: replyText || 'Action completed.',
       toolsUsed,
       actionCard,
       modelUsed: GEMINI_MODEL
