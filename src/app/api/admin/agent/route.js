@@ -34,7 +34,9 @@ AVAILABLE TOOLS:
 - toggleQuizStatus: Activate or deactivate a quiz.
 - deleteQuiz: Delete a quiz (guarded by confirmation).
 - updateQuizDetails: Modify title, difficulty, timeLimit, or public status.
+- getQuizQuestions: Inspect all questions, options, and correct answers inside a quiz.
 - addQuestionToQuiz: Add a new multiple-choice question to an existing quiz.
+- updateQuestionInQuiz: Edit or rewrite an existing question's text, options, or correct answer.
 - removeQuestionFromQuiz: Remove a question by number (guarded by confirmation).
 - createQuizDraft: Create and persist a new quiz with questions into MongoDB.
 - getDocumentStats: List uploaded RAG knowledge files.
@@ -109,13 +111,20 @@ export async function POST(request) {
             role: decoded.role
           })
 
-          if (toolOutput?.action === 'confirmDeleteQuiz' || toolOutput?.requiresConfirmation) {
+          if (toolOutput?.action === 'confirmDeleteQuiz') {
             actionCard = {
               type: 'confirmDelete',
               quizCode: toolOutput.quizCode,
               quizTitle: toolOutput.quizTitle,
               questionCount: toolOutput.questionCount,
               attemptCount: toolOutput.attemptCount,
+              message: toolOutput.message
+            }
+          } else if (toolOutput?.action === 'confirmRemoveQuestion') {
+            actionCard = {
+              type: 'confirmRemoveQuestion',
+              quizCode: toolOutput.quizCode,
+              quizTitle: toolOutput.quizTitle,
               questionNumber: toolOutput.questionNumber,
               questionText: toolOutput.questionText,
               message: toolOutput.message

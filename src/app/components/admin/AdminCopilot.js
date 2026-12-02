@@ -123,6 +123,7 @@ export default function AdminCopilot({ onQuizUpdated }) {
           'deleteQuiz',
           'updateQuizDetails',
           'addQuestionToQuiz',
+          'updateQuestionInQuiz',
           'removeQuestionFromQuiz'
         ].includes(t.name)
       )
@@ -221,9 +222,45 @@ export default function AdminCopilot({ onQuizUpdated }) {
                     <div className={styles.cardActions}>
                       <button
                         type="button"
-                        onClick={() => sendMessage(`confirm delete ${m.actionCard.quizCode}`)}
+                        onClick={() => {
+                          const ref = m.actionCard.quizCode && m.actionCard.quizCode !== 'No code assigned'
+                            ? m.actionCard.quizCode
+                            : m.actionCard.quizTitle
+                          sendMessage(`confirm delete ${ref}`)
+                        }}
                         className={styles.cardBtnDanger}>
                         Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendMessage('cancel')}
+                        className={styles.cardBtnSecondary}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {m.actionCard && m.actionCard.type === 'confirmRemoveQuestion' && (
+                  <div className={`${styles.actionCard} ${styles.confirmCard}`}>
+                    <div className={styles.cardHeader}>
+                      <h4 className={styles.cardWarningTitle}>Confirm Question Removal</h4>
+                      <span className={styles.cardCodeBadge}>{m.actionCard.quizCode}</span>
+                    </div>
+                    <p className={styles.cardSubtitle}>
+                      Remove question {m.actionCard.questionNumber} (&ldquo;{m.actionCard.questionText}&rdquo;) from <strong>&ldquo;{m.actionCard.quizTitle}&rdquo;</strong>?
+                    </p>
+                    <div className={styles.cardActions}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ref = m.actionCard.quizCode && m.actionCard.quizCode !== 'No code assigned'
+                            ? m.actionCard.quizCode
+                            : m.actionCard.quizTitle
+                          sendMessage(`confirm remove question ${m.actionCard.questionNumber} from ${ref}`)
+                        }}
+                        className={styles.cardBtnDanger}>
+                        Confirm Remove
                       </button>
                       <button
                         type="button"

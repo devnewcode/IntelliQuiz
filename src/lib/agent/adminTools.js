@@ -28,6 +28,14 @@ async function findQuizByIdentifier(ownerFilter, identifier) {
   return Quiz.findOne({ ...ownerFilter, title: safeRegex })
 }
 
+async function requireQuiz(ownerFilter, args) {
+  const target = (args.quizTitleOrCode || args.quizCode)?.trim()
+  if (!target) return { error: 'Quiz title or code is required.' }
+  const quiz = await findQuizByIdentifier(ownerFilter, target)
+  if (!quiz) return { error: `Quiz matching "${target}" not found.` }
+  return { quiz }
+}
+
 function computeQuizQuestionStats(quiz, results) {
   return (quiz.questions || []).map((q, qIndex) => {
     const qId = String(q._id)
@@ -138,20 +146,20 @@ export const functionDeclarations = [
   },
   {
     name: 'toggleQuizStatus',
-    description: 'Activate or deactivate a quiz by its unique quiz code.',
+    description: 'Activate or deactivate a quiz by its title or quiz code.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz.'
+          description: 'The 6-character code or title of the quiz.'
         },
         setActive: {
           type: 'BOOLEAN',
           description: 'True to activate, false to deactivate.'
         }
       },
-      required: ['quizCode', 'setActive']
+      required: ['quizTitleOrCode', 'setActive']
     }
   },
   {
@@ -160,16 +168,16 @@ export const functionDeclarations = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz to delete.'
+          description: 'The 6-character code or title of the quiz to delete.'
         },
         confirmed: {
           type: 'BOOLEAN',
           description: 'Must be true to permanently execute deletion. False or omitted will return a confirmation prompt.'
         }
       },
-      required: ['quizCode']
+      required: ['quizTitleOrCode']
     }
   },
   {
@@ -178,9 +186,9 @@ export const functionDeclarations = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz to modify.'
+          description: 'The 6-character code or title of the quiz to modify.'
         },
         title: {
           type: 'STRING',
@@ -203,7 +211,21 @@ export const functionDeclarations = [
           description: 'True to make public, false to keep private.'
         }
       },
-      required: ['quizCode']
+      required: ['quizTitleOrCode']
+    }
+  },
+  {
+    name: 'getQuizQuestions',
+    description: 'Inspect all questions, options, and correct answers for a quiz (by title or code). Useful before editing or fixing a question.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        quizTitleOrCode: {
+          type: 'STRING',
+          description: 'The 6-character code or title of the quiz.'
+        }
+      },
+      required: ['quizTitleOrCode']
     }
   },
   {
@@ -212,9 +234,9 @@ export const functionDeclarations = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz.'
+          description: 'The 6-character code or title of the quiz.'
         },
         question: {
           type: 'STRING',
@@ -230,7 +252,38 @@ export const functionDeclarations = [
           description: 'Zero-based index of correct option (0, 1, 2, or 3).'
         }
       },
-      required: ['quizCode', 'question', 'options', 'correctAnswer']
+      required: ['quizTitleOrCode', 'question', 'options', 'correctAnswer']
+    }
+  },
+  {
+    name: 'updateQuestionInQuiz',
+    description: 'Edit or rewrite an existing question in a quiz by its 1-based question number. Only provided fields (question, options, correctAnswer) are updated.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        quizTitleOrCode: {
+          type: 'STRING',
+          description: 'The 6-character code or title of the quiz.'
+        },
+        questionNumber: {
+          type: 'NUMBER',
+          description: '1-based question number (e.g. 1 for first question, 2 for second).'
+        },
+        question: {
+          type: 'STRING',
+          description: 'Updated question text.'
+        },
+        options: {
+          type: 'ARRAY',
+          description: 'Updated array of exactly 4 option strings.',
+          items: { type: 'STRING' }
+        },
+        correctAnswer: {
+          type: 'NUMBER',
+          description: 'Updated zero-based index of the correct option (0, 1, 2, or 3).'
+        }
+      },
+      required: ['quizTitleOrCode', 'questionNumber']
     }
   },
   {
@@ -239,9 +292,9 @@ export const functionDeclarations = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        quizCode: {
+        quizTitleOrCode: {
           type: 'STRING',
-          description: 'The 6-character code of the quiz.'
+          description: 'The 6-character code or title of the quiz.'
         },
         questionNumber: {
           type: 'NUMBER',
@@ -252,7 +305,7 @@ export const functionDeclarations = [
           description: 'Must be true to permanently remove the question. False asks for confirmation.'
         }
       },
-      required: ['quizCode', 'questionNumber']
+      required: ['quizTitleOrCode', 'questionNumber']
     }
   },
   {
@@ -578,27 +631,23 @@ export async function executeTool(name, args, { userId, role }) {
     }
 
     case 'toggleQuizStatus': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
-
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz with code "${code}" not found.` }
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
       quiz.isActive = Boolean(args.setActive)
       await quiz.save()
 
       return {
         success: true,
-        message: `Quiz "${quiz.title}" (${quiz.quizCode}) is now ${quiz.isActive ? 'ACTIVE' : 'INACTIVE'}.`
+        message: `Quiz "${quiz.title}" (${formatQuizCode(quiz)}) is now ${quiz.isActive ? 'ACTIVE' : 'INACTIVE'}.`
       }
     }
 
     case 'deleteQuiz': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
-
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz with code "${code}" not found.` }
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
       // Check confirmation guardrail
       if (!args.confirmed) {
@@ -607,10 +656,10 @@ export async function executeTool(name, args, { userId, role }) {
           requiresConfirmation: true,
           action: 'confirmDeleteQuiz',
           quizTitle: quiz.title,
-          quizCode: quiz.quizCode,
+          quizCode: formatQuizCode(quiz),
           questionCount: quiz.questions?.length || 0,
           attemptCount,
-          message: `Warning: You are about to permanently delete "${quiz.title}" (${quiz.quizCode}) with ${quiz.questions?.length || 0} questions and ${attemptCount} student attempts.`
+          message: `Warning: You are about to permanently delete "${quiz.title}" (${formatQuizCode(quiz)}) with ${quiz.questions?.length || 0} questions and ${attemptCount} student attempts.`
         }
       }
 
@@ -620,17 +669,15 @@ export async function executeTool(name, args, { userId, role }) {
       return {
         success: true,
         deleted: true,
-        quizCode: code,
-        message: `Quiz "${quiz.title}" (${quiz.quizCode}) and its associated results have been permanently deleted.`
+        quizCode: formatQuizCode(quiz),
+        message: `Quiz "${quiz.title}" (${formatQuizCode(quiz)}) and its associated results have been permanently deleted.`
       }
     }
 
     case 'updateQuizDetails': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
-
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz with code "${code}" not found.` }
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
       const updated = []
       if (args.title?.trim()) {
@@ -662,18 +709,35 @@ export async function executeTool(name, args, { userId, role }) {
 
       return {
         success: true,
-        quizCode: quiz.quizCode,
+        quizCode: formatQuizCode(quiz),
         title: quiz.title,
         message: `Quiz "${quiz.title}" updated: ${updated.join(', ')}.`
       }
     }
 
-    case 'addQuestionToQuiz': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
+    case 'getQuizQuestions': {
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz with code "${code}" not found.` }
+      return {
+        quizTitle: quiz.title,
+        quizCode: formatQuizCode(quiz),
+        totalQuestions: quiz.questions?.length || 0,
+        questions: (quiz.questions || []).map((q, idx) => ({
+          questionNumber: idx + 1,
+          question: q.question,
+          options: q.options,
+          correctAnswerIndex: q.correctAnswer,
+          correctAnswerText: q.options?.[q.correctAnswer] ?? 'Unknown'
+        }))
+      }
+    }
+
+    case 'addQuestionToQuiz': {
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
       if (!args.question || !Array.isArray(args.options) || args.options.length !== 4) {
         return { error: 'A question string and an array of exactly 4 options are required.' }
@@ -692,19 +756,73 @@ export async function executeTool(name, args, { userId, role }) {
 
       return {
         success: true,
-        quizCode: quiz.quizCode,
+        quizCode: formatQuizCode(quiz),
         quizTitle: quiz.title,
         totalQuestions: quiz.questions.length,
         message: `Added question "${newQ.question}" to "${quiz.title}". Quiz now has ${quiz.questions.length} questions.`
       }
     }
 
-    case 'removeQuestionFromQuiz': {
-      const code = args.quizCode?.trim().toUpperCase()
-      if (!code) return { error: 'Quiz code is required.' }
+    case 'updateQuestionInQuiz': {
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
-      const quiz = await Quiz.findOne({ ...ownerFilter, quizCode: code })
-      if (!quiz) return { error: `Quiz with code "${code}" not found.` }
+      const qNum = Number(args.questionNumber)
+      if (isNaN(qNum) || qNum < 1 || qNum > quiz.questions.length) {
+        return { error: `Invalid question number. Quiz "${quiz.title}" has ${quiz.questions.length} questions.` }
+      }
+
+      const targetQ = quiz.questions[qNum - 1]
+      const updatedFields = []
+
+      if (typeof args.question === 'string' && args.question.trim()) {
+        targetQ.question = args.question.trim()
+        updatedFields.push('question text')
+      }
+
+      if (Array.isArray(args.options)) {
+        const cleanedOptions = args.options.map((o) => String(o).trim()).filter(Boolean)
+        if (cleanedOptions.length !== 4) {
+          return { error: 'Options must be an array of exactly 4 non-empty strings.' }
+        }
+        targetQ.options = cleanedOptions
+        updatedFields.push('options')
+      }
+
+      if (typeof args.correctAnswer === 'number') {
+        if (!Number.isInteger(args.correctAnswer) || args.correctAnswer < 0 || args.correctAnswer > 3) {
+          return { error: 'correctAnswer must be an integer between 0 and 3.' }
+        }
+        targetQ.correctAnswer = args.correctAnswer
+        updatedFields.push('correctAnswer')
+      }
+
+      if (updatedFields.length === 0) {
+        return { error: 'Provide at least one field to update (question, options, or correctAnswer).' }
+      }
+
+      await quiz.save()
+
+      return {
+        success: true,
+        quizCode: formatQuizCode(quiz),
+        quizTitle: quiz.title,
+        questionNumber: qNum,
+        updatedQuestion: {
+          question: targetQ.question,
+          options: targetQ.options,
+          correctAnswerIndex: targetQ.correctAnswer,
+          correctAnswerText: targetQ.options?.[targetQ.correctAnswer]
+        },
+        message: `Updated ${updatedFields.join(', ')} for question ${qNum} in "${quiz.title}".`
+      }
+    }
+
+    case 'removeQuestionFromQuiz': {
+      const lookup = await requireQuiz(ownerFilter, args)
+      if (lookup.error) return lookup
+      const { quiz } = lookup
 
       const qNum = Number(args.questionNumber)
       if (isNaN(qNum) || qNum < 1 || qNum > quiz.questions.length) {
@@ -718,7 +836,7 @@ export async function executeTool(name, args, { userId, role }) {
           requiresConfirmation: true,
           action: 'confirmRemoveQuestion',
           quizTitle: quiz.title,
-          quizCode: quiz.quizCode,
+          quizCode: formatQuizCode(quiz),
           questionNumber: qNum,
           questionText: targetQ.question,
           message: `Warning: You are about to remove question ${qNum} ("${targetQ.question}") from "${quiz.title}".`
@@ -730,7 +848,7 @@ export async function executeTool(name, args, { userId, role }) {
 
       return {
         success: true,
-        quizCode: quiz.quizCode,
+        quizCode: formatQuizCode(quiz),
         quizTitle: quiz.title,
         totalQuestionsRemaining: quiz.questions.length,
         message: `Question ${qNum} was removed from "${quiz.title}". ${quiz.questions.length} questions remain.`
