@@ -40,10 +40,15 @@ const ResultSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   },
-  guestName: { type: String, default: '' },
-  guestEmail: { type: String, default: '' }
+  guestName: { type: String, trim: true, default: '' },
+  guestPhone: { type: String, trim: true, default: '' },
+  guestEmail: { type: String, trim: true, default: '' }
 })
 
 ResultSchema.index({ quiz: 1, user: 1 })
+ResultSchema.index(
+  { quiz: 1, guestPhone: 1 },
+  { unique: true, partialFilterExpression: { guestPhone: { $gt: '' } } }
+)
 
 export default mongoose.models.Result || mongoose.model('Result', ResultSchema)

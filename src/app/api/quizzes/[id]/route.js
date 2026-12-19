@@ -36,6 +36,7 @@ export async function PUT(request, context) {
       timeLimit,
       timerEnabled,
       isPublic,
+      acceptingResponses,
       quizCode,
       passcode,
       questions
@@ -60,6 +61,7 @@ export async function PUT(request, context) {
       timeLimit: timeLimit || 30,
       timerEnabled: timerEnabled !== false,
       isPublic: Boolean(isPublic),
+      ...(typeof acceptingResponses === 'boolean' ? { acceptingResponses } : {}),
       passcode: passcode || '',
       questions
     }
@@ -148,6 +150,70 @@ export async function DELETE(request, context) {
     console.error('Delete quiz error:', error)
     return NextResponse.json(
       { message: 'Failed to delete quiz' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function PATCH(request, context) {
+  try {
+    const token = getTokenFromRequest(request)
+    if (!token) {
+      return NextResponse.json(
+        { message: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
+    const decoded = verifyToken(token)
+    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+      return NextResponse.json(
+        { message: 'Admin access required' },
+        { status: 403 }
+      )
+    }
+
+    await dbConnect()
+
+    const params = await context.params
+    const quizId = params?.id
+    const { acceptingResponses } = await request.json()
+
+    if (typeof acceptingResponses !== 'boolean') {
+      return NextResponse.json(
+        { message: 'acceptingResponses boolean is required' },
+        { status: 400 }
+      )
+    }
+
+    const filter = decoded.role === 'superadmin'
+      ? { _id: quizId }
+      : { _id: quizId, createdBy: decoded.id }
+
+    const updatedQuiz = await Quiz.findOneAndUpdate(
+      filter,
+      { $set: { acceptingResponses } },
+      { new: true }
+    ).populate('createdBy', 'name username')
+
+    if (!updatedQuiz) {
+      return NextResponse.json(
+        { message: 'Quiz not found or you do not have permission to update it' },
+        { status: 404 }
+      )
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: acceptingResponses
+        ? 'Quiz is now live and accepting responses.'
+        : 'Quiz has been closed to new responses.',
+      quiz: updatedQuiz
+    })
+  } catch (error) {
+    console.error('Toggle quiz status error:', error)
+    return NextResponse.json(
+      { message: 'Failed to update quiz status' },
       { status: 500 }
     )
   }

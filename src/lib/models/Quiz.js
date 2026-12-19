@@ -43,6 +43,10 @@ const QuizSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
+  acceptingResponses: {
+    type: Boolean,
+    default: true
+  },
   category: {
     type: String,
     default: 'General'

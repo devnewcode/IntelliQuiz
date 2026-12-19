@@ -2,10 +2,54 @@
 import { Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
+import { normalizePhone, isValidPhone, isValidOptionalEmail } from '../../lib/phone'
 import styles from './page.module.css'
 import quizStyles from '../student/page.module.css'
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E', 'F']
+const PROGRESS_KEY_PREFIX = 'intelliquiz_play_progress_'
+
+function getProgressKey(quizId) {
+  return `${PROGRESS_KEY_PREFIX}${quizId}`
+}
+
+function clearPlayProgress(quizId) {
+  if (typeof window === 'undefined') return
+  try {
+    if (quizId) {
+      localStorage.removeItem(getProgressKey(quizId))
+    }
+    const keysToRemove = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(PROGRESS_KEY_PREFIX)) {
+        keysToRemove.push(k)
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k))
+  } catch (e) {
+    console.warn('Could not clear play progress:', e)
+  }
+}
+
+function savePlayProgress(quizId, data) {
+  if (typeof window === 'undefined' || !quizId) return
+  try {
+    localStorage.setItem(getProgressKey(quizId), JSON.stringify(data))
+  } catch (e) {
+    console.warn('Could not save play progress:', e)
+  }
+}
+
+function loadPlayProgress(quizId) {
+  if (typeof window === 'undefined' || !quizId) return null
+  try {
+    const raw = localStorage.getItem(getProgressKey(quizId))
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
 
 function PlayContent() {
   const searchParams = useSearchParams()
@@ -14,10 +58,11 @@ function PlayContent() {
   const [screen, setScreen] = useState('entry')
 
   const [guestName, setGuestName] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const [passcode, setPasscode] = useState('')
   const [entryError, setEntryError] = useState('')
-  const [isCheckingPasscode, setIsCheckingPasscode] = useState(false)
+  const [isCheckingStart, setIsCheckingStart] = useState(false)
   const [quizSearch, setQuizSearch] = useState('')
 
   const [codeInputValue, setCodeInputValue] = useState(codeParam || '')
@@ -32,35 +77,181 @@ function PlayContent() {
   const [quiz, setQuiz] = useState(null)
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0)
   const [answers, setAnswers] = useState({})
-  const [startTime, setStartTime] = useState(null)
   const [timeLeft, setTimeLeft] = useState(null)
-  const [timerInterval, setTimerInterval] = useState(null)
   const [timeExpired, setTimeExpired] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false)
 
   const [score, setScore] = useState(0)
   const [correctAnswersCount, setCorrectAnswersCount] = useState(0)
+  const [totalQuestionsCount, setTotalQuestionsCount] = useState(0)
   const [timeTaken, setTimeTaken] = useState(0)
-  const [reviewData, setReviewData] = useState([])
-  const [explanations, setExplanations] = useState([])
-  const [isFetchingExplanations, setIsFetchingExplanations] = useState(false)
-  const [reviewFilter, setReviewFilter] = useState('all')
+  const [submittedAt, setSubmittedAt] = useState(null)
 
   const answersRef = useRef({})
+  const startTimeRef = useRef(null)
+  const timerRef = useRef(null)
+  const isSubmittingRef = useRef(false)
+  const guestInfoRef = useRef({ name: '', phone: '', email: '' })
+
   useEffect(() => { answersRef.current = answers }, [answers])
+  useEffect(() => {
+    guestInfoRef.current = {
+      name: guestName,
+      phone: guestPhone,
+      email: guestEmail
+    }
+  }, [guestName, guestPhone, guestEmail])
+
+  const stopTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => stopTimer()
+  }, [stopTimer])
+
+  const fetchPublicQuizzes = useCallback(async () => {
+    try {
+      const res = await fetch('/api/public-quizzes')
+      const data = await res.json()
+      if (res.ok) setQuizzes(data.quizzes || [])
+    } catch (e) {
+      console.error('Failed to fetch public quizzes:', e)
+    }
+    setQuizzesLoading(false)
+  }, [])
 
   useEffect(() => {
     fetchPublicQuizzes()
-    return () => { if (timerInterval) clearInterval(timerInterval) }
-  }, [timerInterval])
+  }, [fetchPublicQuizzes])
 
-  useEffect(() => {
-    if (codeParam) {
-      loadQuizByCode(codeParam)
+  const submitQuiz = useCallback(async (quizData, answersData, expired = false) => {
+    if (isSubmittingRef.current) return
+    isSubmittingRef.current = true
+    setIsSubmitting(true)
+    setSubmitError('')
+    setShowUnansweredConfirm(false)
+    stopTimer()
+
+    const dataQuiz = quizData
+    const dataAnswers = answersData || {}
+    const info = guestInfoRef.current
+
+    const startedMs = startTimeRef.current
+    const taken = startedMs ? Math.max(1, Math.floor((Date.now() - startedMs) / 1000)) : 0
+    setTimeTaken(taken)
+
+    const payloadAnswers = (dataQuiz?.questions || []).map((q, i) => {
+      const questionId = q._id || q.id || i.toString()
+      const selectedIndex = dataAnswers[questionId]
+      const selectedOptionText = selectedIndex !== undefined ? q.options[selectedIndex] : null
+      return { questionId, selectedOptionText }
+    })
+
+    try {
+      const res = await fetch('/api/results', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quizId: dataQuiz._id,
+          answers: payloadAnswers,
+          timeTaken: taken,
+          guestName: info.name.trim(),
+          guestPhone: normalizePhone(info.phone),
+          guestEmail: info.email.trim()
+        })
+      })
+      const data = await res.json()
+
+      if (res.ok && data.success && data.result) {
+        clearPlayProgress(dataQuiz._id)
+        setScore(data.result.score)
+        setCorrectAnswersCount(data.result.correctAnswers)
+        setTotalQuestionsCount(data.result.totalQuestions || dataQuiz.questions?.length || 0)
+        setSubmittedAt(data.result.completedAt || new Date().toISOString())
+        setScreen('results')
+      } else if (res.status === 409 || res.status === 403) {
+        clearPlayProgress(dataQuiz._id)
+        setSubmitError(data.message || 'This quiz cannot accept your submission.')
+      } else {
+        setSubmitError(data.message || 'Could not save your submission. Please tap Retry Submit.')
+      }
+    } catch (e) {
+      console.error('Failed to save result:', e)
+      setSubmitError('Network error while submitting. Your answers are safe — please tap Retry Submit.')
+    } finally {
+      isSubmittingRef.current = false
+      setIsSubmitting(false)
     }
-  }, [codeParam])
+  }, [stopTimer])
 
-  const loadQuizByCode = async (codeToLoad) => {
+  const startCountdown = useCallback((quizObj, initialSeconds) => {
+    stopTimer()
+    setTimeLeft(initialSeconds)
+    timerRef.current = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          stopTimer()
+          setTimeExpired(true)
+          submitQuiz(quizObj, answersRef.current, true)
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+  }, [stopTimer, submitQuiz])
+
+  const restoreSessionIfAvailable = useCallback((loadedQuiz) => {
+    if (!loadedQuiz?._id) return false
+    const saved = loadPlayProgress(loadedQuiz._id)
+    if (!saved || !Array.isArray(saved.questions) || !saved.startTime) return false
+
+    const restoredQuiz = { ...loadedQuiz, questions: saved.questions }
+    setGuestName(saved.guestName || '')
+    setGuestPhone(saved.guestPhone || '')
+    setGuestEmail(saved.guestEmail || '')
+    guestInfoRef.current = {
+      name: saved.guestName || '',
+      phone: saved.guestPhone || '',
+      email: saved.guestEmail || ''
+    }
+    setQuiz(restoredQuiz)
+    setAnswers(saved.answers || {})
+    answersRef.current = saved.answers || {}
+    setCurrentQuestionIndex(
+      Math.min(saved.currentQuestionIndex || 0, Math.max(0, restoredQuiz.questions.length - 1))
+    )
+    startTimeRef.current = saved.startTime
+    setSubmitError('')
+    setShowUnansweredConfirm(false)
+    setScreen('quiz')
+
+    if (loadedQuiz.timerEnabled && loadedQuiz.timeLimit > 0) {
+      const totalSeconds = loadedQuiz.timeLimit * 60
+      const elapsedSeconds = Math.floor((Date.now() - saved.startTime) / 1000)
+      const remaining = totalSeconds - elapsedSeconds
+      if (remaining <= 0) {
+        setTimeExpired(true)
+        setTimeLeft(0)
+        submitQuiz(restoredQuiz, saved.answers || {}, true)
+      } else {
+        setTimeExpired(false)
+        startCountdown(restoredQuiz, remaining)
+      }
+    } else {
+      setTimeExpired(false)
+      setTimeLeft(null)
+    }
+
+    return true
+  }, [startCountdown, submitQuiz])
+
+  const loadQuizByCode = useCallback(async (codeToLoad) => {
     const clean = (codeToLoad || '').trim().toUpperCase()
     if (!clean) return
     setIsFetchingCodeQuiz(true)
@@ -72,7 +263,10 @@ function PlayContent() {
       if (res.ok && data.quiz) {
         setCodeQuiz(data.quiz)
         setSelectedQuizId(data.quiz._id)
+        restoreSessionIfAvailable(data.quiz)
       } else {
+        setCodeQuiz(null)
+        setSelectedQuizId('')
         setCodeError(data.message || `No active quiz found with code "${clean}"`)
       }
     } catch (e) {
@@ -81,22 +275,33 @@ function PlayContent() {
     } finally {
       setIsFetchingCodeQuiz(false)
     }
-  }
+  }, [restoreSessionIfAvailable])
 
-  const fetchPublicQuizzes = async () => {
-    try {
-      const res = await fetch('/api/public-quizzes')
-      const data = await res.json()
-      if (res.ok) setQuizzes(data.quizzes || [])
-    } catch (e) {
-      console.error('Failed to fetch public quizzes:', e)
+  useEffect(() => {
+    if (codeParam) {
+      loadQuizByCode(codeParam)
     }
-    setQuizzesLoading(false)
-  }
+  }, [codeParam, loadQuizByCode])
+
+  // Auto-save progress while taking the quiz
+  useEffect(() => {
+    if (screen !== 'quiz' || !quiz?._id || !startTimeRef.current) return
+    savePlayProgress(quiz._id, {
+      quizId: quiz._id,
+      guestName: guestName.trim(),
+      guestPhone: normalizePhone(guestPhone),
+      guestEmail: guestEmail.trim(),
+      questions: quiz.questions,
+      answers,
+      startTime: startTimeRef.current,
+      currentQuestionIndex
+    })
+  }, [screen, quiz, answers, currentQuestionIndex, guestName, guestPhone, guestEmail])
 
   const handleAnswer = useCallback((questionId, optionIndex) => {
     if (isSubmitting || timeExpired) return
-    setAnswers(prev => ({ ...prev, [questionId]: optionIndex }))
+    setSubmitError('')
+    setAnswers((prev) => ({ ...prev, [questionId]: optionIndex }))
   }, [isSubmitting, timeExpired])
 
   useEffect(() => {
@@ -124,11 +329,11 @@ function PlayContent() {
         }
       } else if (e.key === 'ArrowRight' || e.key === 'Right') {
         if (currentQuestionIndex < quiz.questions.length - 1) {
-          setCurrentQuestionIndex(p => p + 1)
+          setCurrentQuestionIndex((p) => p + 1)
         }
       } else if (e.key === 'ArrowLeft' || e.key === 'Left') {
         if (currentQuestionIndex > 0) {
-          setCurrentQuestionIndex(p => p - 1)
+          setCurrentQuestionIndex((p) => p - 1)
         }
       }
     }
@@ -137,183 +342,149 @@ function PlayContent() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [screen, quiz, currentQuestionIndex, isSubmitting, timeExpired, handleAnswer])
 
-  const handleStart = async () => {
-    setEntryError('')
-
-    if (!guestName.trim()) { setEntryError('Please enter your full name'); return }
-    if (!guestEmail.trim() || !guestEmail.includes('@')) { setEntryError('Please enter a valid email address'); return }
-
-    const selectedQuiz = (codeQuiz && codeQuiz._id === selectedQuizId)
-      ? codeQuiz
-      : quizzes.find(q => q._id === selectedQuizId)
-
-    if (!selectedQuiz) { setEntryError('Please select a quiz or enter a valid quiz code'); return }
-
-    if (selectedQuiz.hasPasscode) {
-      setIsCheckingPasscode(true)
-      try {
-        const res = await fetch('/api/public-quizzes/verify-passcode', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quizId: selectedQuiz._id, passcode })
-        })
-        const data = await res.json()
-        setIsCheckingPasscode(false)
-
-        if (!res.ok || !data.valid) {
-          setEntryError('Incorrect passcode for this quiz')
-          return
-        }
-      } catch (e) {
-        setIsCheckingPasscode(false)
-        setEntryError('Could not verify passcode. Please try again.')
-        return
-      }
-    }
-
-    startQuiz(selectedQuiz)
-  }
-
   const shuffleArray = (arr) => [...arr].sort(() => Math.random() - 0.5)
 
   const startQuiz = (selectedQuiz) => {
-    const shuffledQuestions = shuffleArray(selectedQuiz.questions).map(q => ({
+    const restored = restoreSessionIfAvailable(selectedQuiz)
+    if (restored) return
+
+    const shuffledQuestions = shuffleArray(selectedQuiz.questions).map((q) => ({
       ...q,
       options: shuffleArray(q.options)
     }))
 
     const quizWithShuffled = { ...selectedQuiz, questions: shuffledQuestions }
+    const now = Date.now()
+    startTimeRef.current = now
+
     setQuiz(quizWithShuffled)
     setCurrentQuestionIndex(0)
     setAnswers({})
-    setStartTime(new Date())
+    answersRef.current = {}
     setTimeExpired(false)
     setIsSubmitting(false)
-    setExplanations([])
-    setIsFetchingExplanations(false)
-    setReviewData([])
+    isSubmittingRef.current = false
+    setSubmitError('')
+    setShowUnansweredConfirm(false)
     setScreen('quiz')
 
+    savePlayProgress(selectedQuiz._id, {
+      quizId: selectedQuiz._id,
+      guestName: guestName.trim(),
+      guestPhone: normalizePhone(guestPhone),
+      guestEmail: guestEmail.trim(),
+      questions: shuffledQuestions,
+      answers: {},
+      startTime: now,
+      currentQuestionIndex: 0
+    })
+
     if (selectedQuiz.timerEnabled && selectedQuiz.timeLimit > 0) {
-      const totalSeconds = selectedQuiz.timeLimit * 60
-      setTimeLeft(totalSeconds)
-      const interval = setInterval(() => {
-        setTimeLeft(prev => {
-          if (prev <= 1) {
-            clearInterval(interval)
-            setTimeExpired(true)
-            submitQuiz(quizWithShuffled, answersRef.current, true)
-            return 0
-          }
-          return prev - 1
-        })
-      }, 1000)
-      setTimerInterval(interval)
+      startCountdown(quizWithShuffled, selectedQuiz.timeLimit * 60)
     } else {
+      stopTimer()
       setTimeLeft(null)
     }
   }
 
+  const handleStart = async () => {
+    setEntryError('')
 
-  const handleExit = () => {
-    if (!window.confirm('Exit this quiz? Your progress will be lost.')) return
-    if (timerInterval) { clearInterval(timerInterval); setTimerInterval(null) }
-    setScreen('entry')
-    setQuiz(null)
-    setAnswers({})
-    setSelectedQuizId('')
-    setPasscode('')
-  }
+    if (!guestName.trim()) {
+      setEntryError('Please enter your full name')
+      return
+    }
+    if (!isValidPhone(guestPhone)) {
+      setEntryError('Please enter a valid 10-digit phone number')
+      return
+    }
+    if (!isValidOptionalEmail(guestEmail)) {
+      setEntryError('Please enter a valid email address or leave it blank')
+      return
+    }
 
-  const submitQuiz = async (quizData, answersData, expired = false) => {
-    if (isSubmitting) return
-    setIsSubmitting(true)
-    if (timerInterval) { clearInterval(timerInterval); setTimerInterval(null) }
+    const selectedQuiz = (codeQuiz && codeQuiz._id === selectedQuizId)
+      ? codeQuiz
+      : quizzes.find((q) => q._id === selectedQuizId)
 
-    const dataQuiz = quizData || quiz
-    const dataAnswers = answersData || {}
+    if (!selectedQuiz) {
+      setEntryError('Please select a quiz or enter a valid quiz code')
+      return
+    }
 
-    const taken = startTime ? Math.floor((new Date() - startTime) / 1000) : 0
-    setTimeTaken(taken)
-
-    const payloadAnswers = dataQuiz.questions.map((q, i) => {
-      const questionId = q._id || q.id || i.toString()
-      const selectedIndex = dataAnswers[questionId]
-      const selectedOptionText = selectedIndex !== undefined ? q.options[selectedIndex] : null
-      return { questionId, selectedOptionText }
-    })
-
-    let gradedResult = null
+    setIsCheckingStart(true)
     try {
-      const res = await fetch('/api/results', {
+      if (selectedQuiz.hasPasscode) {
+        const passRes = await fetch('/api/public-quizzes/verify-passcode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ quizId: selectedQuiz._id, passcode })
+        })
+        const passData = await passRes.json()
+        if (!passRes.ok || !passData.valid) {
+          setEntryError('Incorrect passcode for this quiz')
+          setIsCheckingStart(false)
+          return
+        }
+      }
+
+      const checkRes = await fetch('/api/public-quizzes/check-attempt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          quizId: dataQuiz._id,
-          answers: payloadAnswers,
-          timeTaken: taken,
-          guestName: guestName.trim(),
-          guestEmail: guestEmail.trim()
+          quizId: selectedQuiz._id,
+          guestPhone: normalizePhone(guestPhone)
         })
       })
-      const data = await res.json()
-      if (res.ok && data.success) {
-        gradedResult = data.result
+      const checkData = await checkRes.json()
+
+      if (!checkRes.ok) {
+        setEntryError(checkData.message || 'This quiz is currently unavailable.')
+        setIsCheckingStart(false)
+        return
       }
-    } catch (e) {
-      console.error('Failed to save result:', e)
+
+      if (checkData.alreadyAttempted) {
+        clearPlayProgress(selectedQuiz._id)
+        setEntryError(checkData.message || 'You have already submitted this quiz with this phone number.')
+        setIsCheckingStart(false)
+        return
+      }
+    } catch {
+      setEntryError('Network error while starting. Please check your connection and try again.')
+      setIsCheckingStart(false)
+      return
     }
 
-    if (gradedResult) {
-      setScore(gradedResult.score)
-      setCorrectAnswersCount(gradedResult.correctAnswers)
-      setReviewData(gradedResult.review || [])
-      const wrongCount = (dataQuiz.questions.length || 0) - (gradedResult.correctAnswers || 0)
-      setReviewFilter(wrongCount > 0 ? 'mistakes' : 'all')
-      if (!expired) fetchExplanations(gradedResult.review || [])
-    } else {
-      setScore(0)
-      setCorrectAnswersCount(0)
-      setReviewData([])
-    }
-
-    setScreen('results')
-    setIsSubmitting(false)
+    setIsCheckingStart(false)
+    startQuiz(selectedQuiz)
   }
 
-  const fetchExplanations = async (review) => {
-    const wrongQuestions = review
-      .filter(r => !r.isCorrect && r.selectedOptionIndex !== -1)
-      .map(r => ({
-        questionId: r.questionId,
-        question: r.question,
-        options: r.options,
-        correctAnswer: r.correctAnswer,
-        studentAnswer: r.selectedOptionIndex
-      }))
-
-    if (wrongQuestions.length === 0) return
-
-    setIsFetchingExplanations(true)
-    try {
-      const res = await fetch('/api/explain-answers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ wrongQuestions })
-      })
-      const data = await res.json()
-
-      if (res.ok && Array.isArray(data.explanations)) {
-        const mapped = data.explanations.map((ex, idx) => ({
-          questionId: wrongQuestions[idx]?.questionId,
-          explanation: ex.explanation || ex.answerExplanation || 'Explanation unavailable.'
-        }))
-        setExplanations(mapped)
-      }
-    } catch (e) {
-      console.error('Failed to fetch explanations:', e)
+  const handleExit = () => {
+    if (!window.confirm('Exit this quiz? Your progress will be lost.')) return
+    stopTimer()
+    clearPlayProgress(quiz?._id)
+    startTimeRef.current = null
+    setScreen('entry')
+    setQuiz(null)
+    setAnswers({})
+    setSubmitError('')
+    setShowUnansweredConfirm(false)
+    if (!codeParam) {
+      setSelectedQuizId('')
     }
-    setIsFetchingExplanations(false)
+    setPasscode('')
+  }
+
+  const handleAttemptSubmit = () => {
+    if (!quiz || isSubmitting || timeExpired) return
+    const answeredCount = Object.keys(answers).length
+    const remainingCount = (quiz.questions.length || 0) - answeredCount
+    if (remainingCount > 0 && !showUnansweredConfirm) {
+      setShowUnansweredConfirm(true)
+      return
+    }
+    submitQuiz(quiz, answers, false)
   }
 
   const formatTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`
@@ -336,10 +507,13 @@ function PlayContent() {
   // ENTRY SCREEN
   // ────────────────────────────────────────────────────────
   if (screen === 'entry') {
-    const filteredQuizzes = quizzes.filter(q =>
+    const filteredQuizzes = quizzes.filter((q) =>
       q.title?.toLowerCase().includes(quizSearch.toLowerCase()) ||
       q.category?.toLowerCase().includes(quizSearch.toLowerCase())
     )
+    const activeQuizObj = codeQuiz && codeQuiz._id === selectedQuizId
+      ? codeQuiz
+      : quizzes.find((q) => q._id === selectedQuizId)
 
     return (
       <div className={styles.page}>
@@ -353,7 +527,11 @@ function PlayContent() {
               </svg>
             </div>
             <h1 className={styles.entryTitle}>IntelliQuiz</h1>
-            <p className={styles.entrySubtitle}>Play a public quiz — no account required</p>
+            <p className={styles.entrySubtitle}>
+              {codeQuiz || codeParam
+                ? 'Enter your details to start the quiz'
+                : 'Enter a quiz code or choose a public quiz'}
+            </p>
           </div>
 
           <div className={styles.entryBody}>
@@ -364,18 +542,36 @@ function PlayContent() {
                 className={styles.input}
                 type="text"
                 value={guestName}
-                onChange={e => setGuestName(e.target.value)}
-                placeholder="Enter your full name" />
+                onChange={(e) => setGuestName(e.target.value)}
+                placeholder="Enter your full name"
+                autoFocus={Boolean(codeParam)}
+              />
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.label}>Email Address</label>
+              <label className={styles.label}>Phone Number</label>
+              <input
+                className={styles.input}
+                type="tel"
+                inputMode="numeric"
+                value={guestPhone}
+                onChange={(e) => setGuestPhone(e.target.value)}
+                placeholder="Enter your 10-digit mobile number"
+              />
+            </div>
+
+            <div className={styles.formGroup}>
+              <div className={styles.labelRow}>
+                <label className={styles.label} style={{ margin: 0 }}>Email Address</label>
+                <span className={styles.optionalTag}>Optional</span>
+              </div>
               <input
                 className={styles.input}
                 type="email"
                 value={guestEmail}
-                onChange={e => setGuestEmail(e.target.value)}
-                placeholder="Enter your email" />
+                onChange={(e) => setGuestEmail(e.target.value)}
+                placeholder="Optional (e.g. name@example.com)"
+              />
             </div>
 
             {codeQuiz ? (
@@ -392,26 +588,28 @@ function PlayContent() {
                     <span>{codeQuiz.timerEnabled ? `${codeQuiz.timeLimit} min` : 'No timer'}</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className={styles.clearCodeBtn}
-                  onClick={() => { setCodeQuiz(null); setSelectedQuizId(''); setCodeInputValue('') }}>
-                  Switch Quiz
-                </button>
+                {!codeParam && (
+                  <button
+                    type="button"
+                    className={styles.clearCodeBtn}
+                    onClick={() => { setCodeQuiz(null); setSelectedQuizId(''); setCodeInputValue('') }}>
+                    Switch Quiz
+                  </button>
+                )}
               </div>
             ) : (
               <>
                 <div className={styles.codeEntryBox}>
                   <label className={styles.label} style={{ margin: 0 }}>
-                    Have a Quiz Code? (Private / Team Quiz)
+                    Have a Quiz Code? (Event / Private Quiz)
                   </label>
                   <div className={styles.codeEntryRow}>
                     <input
                       type="text"
-                      placeholder="e.g. IYF-GITA or X7K9P2"
+                      placeholder="e.g. YF2026 or X7K9P2"
                       value={codeInputValue}
-                      onChange={e => setCodeInputValue(e.target.value.toUpperCase())}
-                      onKeyDown={e => {
+                      onChange={(e) => setCodeInputValue(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault()
                           loadQuizByCode(codeInputValue)
@@ -429,69 +627,72 @@ function PlayContent() {
                     </button>
                   </div>
                   {codeError && (
-                    <div style={{ color: 'var(--error-text)', fontSize: '12px', fontWeight: 600 }}>
+                    <div className={styles.errorAlert} style={{ padding: '10px 12px', fontSize: '12.5px' }}>
                       {codeError}
                     </div>
                   )}
                 </div>
 
-                <div className={styles.formGroup}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                    <label className={styles.label} style={{ margin: 0 }}>Or Choose a Public Quiz</label>
-                    {quizzes.length > 3 && (
-                      <input
-                        type="text"
-                        placeholder="Filter quizzes..."
-                        value={quizSearch}
-                        onChange={e => setQuizSearch(e.target.value)}
-                        className={styles.miniSearchInput}
-                      />
-                    )}
-                  </div>
+                {!codeParam && (
+                  <div className={styles.formGroup}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                      <label className={styles.label} style={{ margin: 0 }}>Or Choose a Public Quiz</label>
+                      {quizzes.length > 3 && (
+                        <input
+                          type="text"
+                          placeholder="Filter quizzes..."
+                          value={quizSearch}
+                          onChange={(e) => setQuizSearch(e.target.value)}
+                          className={styles.miniSearchInput}
+                        />
+                      )}
+                    </div>
 
-                  {quizzesLoading ? (
-                    <div className={styles.loadingText}>Loading quizzes...</div>
-                  ) : quizzes.length === 0 ? (
-                    <div className={styles.noQuizzes}>No public quizzes available right now.</div>
-                  ) : (
-                    <div className={styles.quizPickerList}>
-                      {filteredQuizzes.map(q => (
-                        <div
-                          key={q._id}
-                          className={`${styles.quizPickerItem} ${selectedQuizId === q._id ? styles.quizPickerSelected : ''}`}
-                          onClick={() => setSelectedQuizId(q._id)}>
-                          <div className={styles.quizPickerRadio}>
-                            {selectedQuizId === q._id && <div className={styles.quizPickerRadioDot} />}
-                          </div>
-                          <div className={styles.quizPickerInfo}>
-                            <div className={styles.quizPickerTitle}>{q.title}</div>
-                            <div className={styles.quizPickerMeta}>
-                              <span className={`${quizStyles.metaTag} ${getDifficultyTag(q.difficulty)}`}>
-                                {q.difficulty ? q.difficulty.toUpperCase() : 'MEDIUM'}
-                              </span>
-                              <span>{q.category || 'General'}</span>
-                              <span>{q.questions?.length || 0} Qs</span>
-                              <span>{q.timerEnabled ? `${q.timeLimit} min` : 'No timer'}</span>
-                              {q.hasPasscode && <span className={styles.passcodeTag}>Passcode Required</span>}
+                    {quizzesLoading ? (
+                      <div className={styles.loadingText}>Loading quizzes...</div>
+                    ) : quizzes.length === 0 ? (
+                      <div className={styles.noQuizzes}>No public quizzes available right now.</div>
+                    ) : (
+                      <div className={styles.quizPickerList}>
+                        {filteredQuizzes.map((q) => (
+                          <div
+                            key={q._id}
+                            className={`${styles.quizPickerItem} ${selectedQuizId === q._id ? styles.quizPickerSelected : ''}`}
+                            onClick={() => setSelectedQuizId(q._id)}>
+                            <div className={styles.quizPickerRadio}>
+                              {selectedQuizId === q._id && <div className={styles.quizPickerRadioDot} />}
+                            </div>
+                            <div className={styles.quizPickerInfo}>
+                              <div className={styles.quizPickerTitle}>{q.title}</div>
+                              <div className={styles.quizPickerMeta}>
+                                <span className={`${quizStyles.metaTag} ${getDifficultyTag(q.difficulty)}`}>
+                                  {q.difficulty ? q.difficulty.toUpperCase() : 'MEDIUM'}
+                                </span>
+                                <span>{q.category || 'General'}</span>
+                                <span>{q.questions?.length || 0} Qs</span>
+                                <span>{q.timerEnabled ? `${q.timeLimit} min` : 'No timer'}</span>
+                                {q.hasPasscode && <span className={styles.passcodeTag}>Passcode Required</span>}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
 
-            {Boolean(selectedQuizId && ((codeQuiz && codeQuiz._id === selectedQuizId ? codeQuiz : quizzes.find(q => q._id === selectedQuizId))?.hasPasscode)) && (
+            {Boolean(selectedQuizId && activeQuizObj?.hasPasscode) && (
               <div className={styles.formGroup}>
                 <label className={styles.label}>Quiz Passcode</label>
                 <input
                   className={styles.input}
                   type="text"
                   value={passcode}
-                  onChange={e => setPasscode(e.target.value)}
-                  placeholder="Enter access passcode" />
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="Enter access passcode"
+                />
               </div>
             )}
 
@@ -502,15 +703,17 @@ function PlayContent() {
             <button
               className={styles.startBtn}
               onClick={handleStart}
-              disabled={!selectedQuizId || isCheckingPasscode}>
-              {isCheckingPasscode ? 'Verifying Passcode…' : 'Start Quiz →'}
+              disabled={!selectedQuizId || isCheckingStart}>
+              {isCheckingStart ? 'Verifying Details…' : 'Start Quiz →'}
             </button>
 
-            <div style={{ textAlign: 'center', marginTop: '16px' }}>
-              <Link href="/" style={{ color: 'var(--primary-400)', fontSize: '13px', textDecoration: 'none', fontWeight: 600 }}>
-                ← Return to Student & Admin Portal
-              </Link>
-            </div>
+            {!codeParam && (
+              <div style={{ textAlign: 'center', marginTop: '16px' }}>
+                <Link href="/" style={{ color: 'var(--primary-400)', fontSize: '13px', textDecoration: 'none', fontWeight: 600 }}>
+                  ← Return to Student & Admin Portal
+                </Link>
+              </div>
+            )}
 
           </div>
         </div>
@@ -518,6 +721,9 @@ function PlayContent() {
     )
   }
 
+  // ────────────────────────────────────────────────────────
+  // QUIZ SCREEN
+  // ────────────────────────────────────────────────────────
   if (screen === 'quiz' && quiz) {
     const currentQuestion = quiz.questions[currentQuestionIndex]
     const questionId = currentQuestion._id || currentQuestion.id || currentQuestionIndex.toString()
@@ -540,8 +746,8 @@ function PlayContent() {
                 ⏰ {formatTime(timeLeft)}
               </span>
             )}
-            <span className={quizStyles.navUser}>{guestName} (Guest)</span>
-            <button className={quizStyles.navBtnDanger} onClick={handleExit}>
+            <span className={quizStyles.navUser}>{guestName}</span>
+            <button className={quizStyles.navBtnDanger} onClick={handleExit} disabled={isSubmitting}>
               Exit Quiz
             </button>
           </div>
@@ -550,8 +756,47 @@ function PlayContent() {
         {quiz.timerEnabled && timeLeft !== null && timeLeft < 60 && !timeExpired && (
           <div className={quizStyles.alertWarning}>⚠️ Less than a minute remaining!</div>
         )}
-        {timeExpired && (
+        {timeExpired && !submitError && (
           <div className={quizStyles.alertExpired}>⏰ Time expired! Submitting your quiz...</div>
+        )}
+
+        {submitError && (
+          <div className={styles.submitRetryBanner}>
+            <div>
+              <strong>Submission failed:</strong> {submitError}
+            </div>
+            <button
+              type="button"
+              className={styles.retrySubmitBtn}
+              onClick={() => submitQuiz(quiz, answers, timeExpired)}
+              disabled={isSubmitting}>
+              {isSubmitting ? 'Retrying…' : '↻ Retry Submit'}
+            </button>
+          </div>
+        )}
+
+        {showUnansweredConfirm && (
+          <div className={styles.confirmSubmitBanner}>
+            <div>
+              <strong>You have {remainingCount} unanswered question{remainingCount > 1 ? 's' : ''}.</strong> Submit your quiz anyway?
+            </div>
+            <div className={styles.confirmSubmitActions}>
+              <button
+                type="button"
+                className={styles.clearCodeBtn}
+                onClick={() => setShowUnansweredConfirm(false)}
+                disabled={isSubmitting}>
+                Review Questions
+              </button>
+              <button
+                type="button"
+                className={styles.retrySubmitBtn}
+                onClick={() => submitQuiz(quiz, answers, false)}
+                disabled={isSubmitting}>
+                {isSubmitting ? 'Submitting…' : 'Yes, Submit Now'}
+              </button>
+            </div>
+          </div>
         )}
 
         <div className={quizStyles.progressBar}>
@@ -611,7 +856,10 @@ function PlayContent() {
         <div className={quizStyles.quizNav}>
           <button
             className={quizStyles.btnNav}
-            onClick={() => setCurrentQuestionIndex(p => p - 1)}
+            onClick={() => {
+              setShowUnansweredConfirm(false)
+              setCurrentQuestionIndex((p) => p - 1)
+            }}
             disabled={currentQuestionIndex === 0 || isSubmitting || timeExpired}>
             ← Previous
           </button>
@@ -623,14 +871,17 @@ function PlayContent() {
           {currentQuestionIndex < quiz.questions.length - 1 ? (
             <button
               className={quizStyles.btnNav}
-              onClick={() => setCurrentQuestionIndex(p => p + 1)}
+              onClick={() => {
+                setShowUnansweredConfirm(false)
+                setCurrentQuestionIndex((p) => p + 1)
+              }}
               disabled={isSubmitting || timeExpired}>
               Next →
             </button>
           ) : (
             <button
               className={quizStyles.btnSubmit}
-              onClick={() => submitQuiz(quiz, answers, false)}
+              onClick={handleAttemptSubmit}
               disabled={isSubmitting || timeExpired}>
               {isSubmitting ? '⏳ Submitting...' : '✓ Submit Quiz'}
             </button>
@@ -645,17 +896,15 @@ function PlayContent() {
     )
   }
 
+  // ────────────────────────────────────────────────────────
+  // RESULTS SCREEN (Option A: Score + Summary, No Answer-Key Leak)
+  // ────────────────────────────────────────────────────────
   if (screen === 'results' && quiz) {
-    const totalQuestions = quiz.questions?.length || 0
-    const wrongAnswersCount = totalQuestions - correctAnswersCount
+    const totalQuestions = totalQuestionsCount || quiz.questions?.length || 0
+    const wrongAnswersCount = Math.max(0, totalQuestions - correctAnswersCount)
     const gradeInfo = getGradeInfo(score)
     const avgTimePerQuestion = timeTaken > 0 && totalQuestions > 0 ? Math.round(timeTaken / totalQuestions) : null
-
-    const filteredReview = reviewData.filter(r => {
-      if (reviewFilter === 'mistakes') return !r.isCorrect
-      if (reviewFilter === 'correct') return r.isCorrect
-      return true
-    })
+    const isCodeOrPrivateQuiz = Boolean(codeParam || codeQuiz || quiz.isPublic === false)
 
     return (
       <div className={quizStyles.container}>
@@ -663,15 +912,17 @@ function PlayContent() {
         <div className={quizStyles.nav}>
           <h1 className={quizStyles.navTitle}>Quiz Results</h1>
           <div className={quizStyles.navRight}>
-            <span className={quizStyles.navUser}>{guestName} (Guest)</span>
-            <Link href="/" className={quizStyles.navBtn}>Home</Link>
+            <span className={quizStyles.navUser}>{guestName}</span>
+            {!isCodeOrPrivateQuiz && (
+              <Link href="/" className={quizStyles.navBtn}>Home</Link>
+            )}
           </div>
         </div>
 
         <div className={quizStyles.scoreCard}>
           <div className={quizStyles.scoreEmoji}>{timeExpired ? '⏰' : getScoreEmoji(score)}</div>
           <div className={quizStyles.scoreTitle}>
-            {timeExpired ? 'Time Expired!' : 'Quiz Completed!'}
+            {timeExpired ? 'Time Expired — Submitted!' : 'Quiz Completed!'}
           </div>
           <div className={quizStyles.scoreQuiz}>{quiz.title}</div>
           <div className={quizStyles.scoreBig}>{score}%</div>
@@ -702,138 +953,56 @@ function PlayContent() {
             )}
           </div>
 
-          <div className={quizStyles.scoreActions}>
-            <button
-              className={quizStyles.btnPrimary}
-              onClick={() => { setScreen('entry'); setSelectedQuizId(''); setAnswers({}); setPasscode('') }}>
-              Play Another Quiz
-            </button>
-            <Link href="/" className={quizStyles.btnOutline}>
-              Go to Home Page
-            </Link>
-          </div>
-        </div>
-
-        <div className={styles.promoCard}>
-          <div className={styles.promoContent}>
-            <div className={styles.promoIcon}>🎓</div>
-            <div>
-              <h4 className={styles.promoTitle}>Enjoyed this quiz? Join IntelliQuiz as a Student!</h4>
-              <p className={styles.promoDesc}>
-                Create a free student account to take full quizzes, track your progress over time, and build your permanent score history!
-              </p>
-            </div>
-          </div>
-          <Link href="/" className={styles.promoBtn}>
-            Create Free Account →
-          </Link>
-        </div>
-
-        {!timeExpired && (
-          <>
-            <div className={quizStyles.reviewHeaderRow}>
-              <h3 className={quizStyles.reviewTitle}>Review Questions & Answers</h3>
-
-              <div className={quizStyles.reviewFilterPills}>
-                <button
-                  type="button"
-                  className={`${quizStyles.reviewPill} ${reviewFilter === 'all' ? quizStyles.reviewPillActive : ''}`}
-                  onClick={() => setReviewFilter('all')}>
-                  📋 All ({totalQuestions})
-                </button>
-                <button
-                  type="button"
-                  className={`${quizStyles.reviewPill} ${reviewFilter === 'mistakes' ? quizStyles.reviewPillActive : ''}`}
-                  onClick={() => setReviewFilter('mistakes')}>
-                  ❌ Mistakes ({wrongAnswersCount})
-                </button>
-                <button
-                  type="button"
-                  className={`${quizStyles.reviewPill} ${reviewFilter === 'correct' ? quizStyles.reviewPillActive : ''}`}
-                  onClick={() => setReviewFilter('correct')}>
-                  ✅ Correct ({correctAnswersCount})
-                </button>
+          <div className={styles.receiptCard}>
+            <div className={styles.receiptBadge}>✓ Response Recorded</div>
+            <div className={styles.receiptGrid}>
+              <div>
+                <span className={styles.receiptLabel}>Participant</span>
+                <div className={styles.receiptValue}>{guestName}</div>
               </div>
-            </div>
-
-            {isFetchingExplanations && (
-              <div className={quizStyles.alertWarning} style={{ textAlign: 'center', marginBottom: 16 }}>
-                ✨ Please wait, generating AI explanations for your wrong answers...
+              <div>
+                <span className={styles.receiptLabel}>Phone</span>
+                <div className={styles.receiptValue}>{normalizePhone(guestPhone)}</div>
               </div>
-            )}
-
-            {filteredReview.length === 0 ? (
-              <div className={quizStyles.emptyState} style={{ padding: '36px 20px', marginBottom: '20px' }}>
-                <div style={{ fontSize: '32px', marginBottom: '8px' }}>🎉</div>
-                <p style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {reviewFilter === 'mistakes'
-                    ? 'Perfect score! You answered all questions correctly.'
-                    : 'No questions in this filter.'}
-                </p>
-              </div>
-            ) : (
-              filteredReview.map((r, i) => {
-                const explanationObj = explanations.find(e => e.questionId === r.questionId)
-                return (
-                  <div key={r.questionId || i} className={quizStyles.reviewCard}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                      <span className={quizStyles.questionNum}>Question {i + 1}</span>
-                      <span className={`${quizStyles.metaTag} ${r.isCorrect ? quizStyles.metaTagGreen : quizStyles.metaTagRed}`}>
-                        {r.isCorrect ? '✓ Correct' : '✗ Incorrect'}
-                      </span>
-                    </div>
-
-                    <div className={quizStyles.reviewQuestion}>{r.question}</div>
-
-                    <div className={quizStyles.optionsList}>
-                      {r.options?.map((opt, j) => (
-                        <div
-                          key={j}
-                          className={`${quizStyles.reviewOption} ${
-                            j === r.correctAnswer ? quizStyles.reviewCorrect :
-                            j === r.selectedOptionIndex && !r.isCorrect ? quizStyles.reviewWrong :
-                            quizStyles.reviewNeutral
-                          }`}>
-                          <span>
-                            {j === r.correctAnswer ? '✓' :
-                             j === r.selectedOptionIndex && !r.isCorrect ? '✗' : '○'} {opt}
-                          </span>
-                          {j === r.correctAnswer && <span style={{ fontWeight: 800, fontSize: '12px' }}>(Correct Answer)</span>}
-                          {j === r.selectedOptionIndex && j !== r.correctAnswer && <span style={{ fontWeight: 800, fontSize: '12px' }}>(Your Answer)</span>}
-                        </div>
-                      ))}
-                    </div>
-
-                    {r.selectedOptionIndex === -1 && (
-                      <div className={quizStyles.reviewUnanswered}>⚠️ Not answered</div>
-                    )}
-
-                    {!r.isCorrect && r.selectedOptionIndex !== -1 && (
-                      <div className={quizStyles.aiExplanation}>
-                        <span className={quizStyles.aiExplanationLabel}>✨ AI Concept Explanation</span>
-                        {explanationObj ? (
-                          <p className={quizStyles.aiExplanationText}>
-                            {explanationObj.explanation}
-                          </p>
-                        ) : isFetchingExplanations ? (
-                          <p className={quizStyles.aiExplanationText} style={{ opacity: 0.5 }}>
-                            Loading explanation...
-                          </p>
-                        ) : null}
-                      </div>
-                    )}
+              {guestEmail.trim() && (
+                <div>
+                  <span className={styles.receiptLabel}>Email</span>
+                  <div className={styles.receiptValue}>{guestEmail.trim()}</div>
+                </div>
+              )}
+              {submittedAt && (
+                <div>
+                  <span className={styles.receiptLabel}>Submitted At</span>
+                  <div className={styles.receiptValue}>
+                    {new Date(submittedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </div>
-                )
-              })
-            )}
-          </>
-        )}
-
-        {timeExpired && (
-          <div className={quizStyles.alertExpired}>
-            {"⏰ Time ran out — try again to complete all questions within the time limit!"}
+                </div>
+              )}
+            </div>
+            <p className={styles.receiptNote}>
+              Thank you for participating! Answer keys are kept hidden while the event is live.
+            </p>
           </div>
-        )}
+
+          {!isCodeOrPrivateQuiz && (
+            <div className={quizStyles.scoreActions}>
+              <button
+                className={quizStyles.btnPrimary}
+                onClick={() => {
+                  setScreen('entry')
+                  setSelectedQuizId('')
+                  setAnswers({})
+                  setPasscode('')
+                }}>
+                Play Another Quiz
+              </button>
+              <Link href="/" className={quizStyles.btnOutline}>
+                Go to Home Page
+              </Link>
+            </div>
+          )}
+        </div>
+
       </div>
     )
   }

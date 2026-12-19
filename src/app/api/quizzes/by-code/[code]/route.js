@@ -34,6 +34,16 @@ export async function GET(request, context) {
 
     const isAdmin = decoded?.role === 'admin' || decoded?.role === 'superadmin'
 
+    if (!isAdmin && quiz.acceptingResponses === false) {
+      return NextResponse.json(
+        {
+          closed: true,
+          message: 'This quiz is currently closed and no longer accepting responses.'
+        },
+        { status: 403 }
+      )
+    }
+
     const quizObj = quiz.toObject()
 
     if (!isAdmin) {

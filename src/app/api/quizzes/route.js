@@ -85,6 +85,7 @@ export async function POST(request) {
       timeLimit,
       timerEnabled,
       isPublic,
+      acceptingResponses,
       quizCode,
       passcode
     } = await request.json()
@@ -124,6 +125,7 @@ export async function POST(request) {
       timerEnabled: timerEnabled !== false,
       createdBy: decoded.id,
       isPublic: Boolean(isPublic),
+      acceptingResponses: acceptingResponses !== false,
       quizCode: finalCode,
       passcode: passcode || ''
     })

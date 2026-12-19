@@ -57,11 +57,12 @@ export default function Results() {
 
   const exportToCSV = () => {
     const headers = [
-      'Student / Participant Name', 'Email', 'Role / Type', 'Quiz Title',
+      'Student / Participant Name', 'Phone', 'Email', 'Role / Type', 'Quiz Title',
       'Score (%)', 'Correct', 'Total Questions', 'Time Taken', 'Date'
     ]
     const rows = results.map(r => {
       const name = r.user?.name || r.guestName || (user?.role === 'student' ? user?.name : 'Guest Participant')
+      const phone = r.guestPhone || 'N/A'
       const email = r.user?.email || r.guestEmail || (user?.role === 'student' ? user?.email : 'N/A')
       const participantType = r.user ? (r.user.role || 'Student') : (r.guestName ? 'Guest' : 'Student')
       const quizTitle = r.quiz?.title || 'Unknown Quiz'
@@ -71,6 +72,7 @@ export default function Results() {
 
       return [
         name,
+        phone,
         email,
         participantType,
         quizTitle,

@@ -7,7 +7,11 @@ export async function GET() {
   try {
     await dbConnect()
 
-    const quizzes = await Quiz.find({ isActive: true, isPublic: true })
+    const quizzes = await Quiz.find({
+      isActive: true,
+      isPublic: true,
+      acceptingResponses: { $ne: false }
+    })
       .sort({ createdAt: -1 })
 
     const safeQuizzes = quizzes.map((quizDoc) => {

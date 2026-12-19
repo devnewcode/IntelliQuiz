@@ -37,6 +37,7 @@ export default function Admin() {
     timerEnabled: true,
     questions: [],
     isPublic: false,
+    acceptingResponses: true,
     quizCode: '',
     passcode: ''
   })
@@ -93,6 +94,7 @@ export default function Admin() {
         correctAnswer: q.correctAnswer ?? 0,
       })),
       isPublic: quiz.isPublic || false,
+      acceptingResponses: quiz.acceptingResponses !== false,
       quizCode: quiz.quizCode || '',
       passcode: quiz.passcode || '',
     })
@@ -111,6 +113,7 @@ export default function Admin() {
       timerEnabled: true,
       questions: [],
       isPublic: false,
+      acceptingResponses: true,
       quizCode: '',
       passcode: ''
     })
@@ -155,6 +158,7 @@ export default function Admin() {
           timerEnabled: true,
           questions: [],
           isPublic: false,
+          acceptingResponses: true,
           quizCode: '',
           passcode: ''
         })
@@ -188,6 +192,34 @@ export default function Admin() {
       console.error(err)
       setMessage('Failed to delete quiz')
     }
+  }
+
+  const toggleQuizStatus = async (quiz) => {
+    const nextAccepting = quiz.acceptingResponses === false
+    setIsSubmitting(true)
+    setMessage('')
+    try {
+      const token = localStorage.getItem('token')
+      const res = await fetch(`/api/quizzes/${quiz._id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ acceptingResponses: nextAccepting })
+      })
+      const data = await res.json()
+      if (res.ok && data.quiz) {
+        setMessage(nextAccepting ? `✓ "${quiz.title}" is now Live!` : `✓ "${quiz.title}" is now Closed.`)
+        fetchQuizzes()
+      } else {
+        setMessage(data.message || 'Failed to update quiz status')
+      }
+    } catch (err) {
+      console.error(err)
+      setMessage('Failed to update quiz status')
+    }
+    setIsSubmitting(false)
   }
 
   const addQuestion = (question) => {
@@ -410,6 +442,7 @@ export default function Admin() {
             quizzes={filteredQuizzes}
             onEdit={startEditQuiz}
             onDelete={deleteQuiz}
+            onToggleStatus={toggleQuizStatus}
             isSubmitting={isSubmitting}
           />
         </div>

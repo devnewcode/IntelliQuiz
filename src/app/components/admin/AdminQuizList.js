@@ -2,9 +2,10 @@
 import { useState } from 'react'
 import styles from '../../admin/page.module.css'
 
-export default function AdminQuizList({ quizzes, onEdit, onDelete, isSubmitting }) {
+export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatus, isSubmitting }) {
   const [previewQuizId, setPreviewQuizId] = useState(null)
   const [copiedId, setCopiedId] = useState(null)
+  const [copiedLinkId, setCopiedLinkId] = useState(null)
 
   const getDifficultyClass = (diff) => {
     if (diff === 'easy') return styles.diffEasy
@@ -17,6 +18,14 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, isSubmitting 
     navigator.clipboard.writeText(code)
     setCopiedId(id)
     setTimeout(() => setCopiedId(null), 2000)
+  }
+
+  const copyPlayLink = (code, id) => {
+    if (!code || typeof window === 'undefined') return
+    const url = `${window.location.origin}/play?code=${encodeURIComponent(code)}`
+    navigator.clipboard.writeText(url)
+    setCopiedLinkId(id)
+    setTimeout(() => setCopiedLinkId(null), 2000)
   }
 
   if (quizzes.length === 0) {
@@ -35,8 +44,7 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, isSubmitting 
     <div className={styles.quizListContainer}>
       {quizzes.map(quiz => {
         const isPreviewing = previewQuizId === quiz._id
-        const isPublicWithPasscode = quiz.isPublic && (quiz.passcode || quiz.hasPasscode)
-        const isPublicNoPasscode = quiz.isPublic && !quiz.passcode && !quiz.hasPasscode
+        const isAccepting = quiz.acceptingResponses !== false
 
         return (
           <div key={quiz._id} className={styles.quizItem}>
@@ -49,6 +57,15 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, isSubmitting 
               </div>
 
               <div className={styles.quizActions}>
+                {onToggleStatus && (
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${isAccepting ? styles.btnSecondary : styles.btnSuccess}`}
+                    onClick={() => onToggleStatus(quiz)}
+                    disabled={isSubmitting}>
+                    {isAccepting ? 'Close Quiz' : 'Reopen Live'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`${styles.btn} ${styles.btnSecondary}`}
@@ -94,8 +111,19 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, isSubmitting 
                     onClick={() => copyCode(quiz.quizCode, quiz._id)}>
                     {copiedId === quiz._id ? 'Copied' : 'Copy'}
                   </button>
+                  <span style={{ color: 'var(--border-default)', fontSize: '10px' }}>|</span>
+                  <button
+                    type="button"
+                    style={{ background: 'none', border: 'none', color: 'var(--primary-200)', cursor: 'pointer', fontSize: '10.5px', fontWeight: 600, padding: '0 2px' }}
+                    onClick={() => copyPlayLink(quiz.quizCode, quiz._id)}>
+                    {copiedLinkId === quiz._id ? 'Link Copied' : 'Copy Link'}
+                  </button>
                 </div>
               )}
+
+              <span className={`${styles.metaBadge} ${isAccepting ? styles.statusLive : styles.statusClosed}`}>
+                {isAccepting ? '● Live' : '⏸ Closed'}
+              </span>
 
               <span className={styles.metaBadge}>
                 {quiz.category || 'General'}

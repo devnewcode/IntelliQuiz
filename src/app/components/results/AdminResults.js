@@ -73,8 +73,9 @@ export default function AdminResults({
       if (!searchLeaderboard.trim()) return true
       const q = searchLeaderboard.toLowerCase()
       const name = (r.user?.name || r.guestName || '').toLowerCase()
+      const phone = (r.guestPhone || '').toLowerCase()
       const email = (r.user?.email || r.guestEmail || '').toLowerCase()
-      return name.includes(q) || email.includes(q)
+      return name.includes(q) || phone.includes(q) || email.includes(q)
     })
 
   // Quiz-specific statistics
@@ -100,12 +101,13 @@ export default function AdminResults({
     const quizTitle = currentQuiz?.title || (selectedQuizId === 'all' ? 'All Quizzes' : 'Quiz')
     const quizCode = currentQuiz?.quizCode || 'N/A'
     const headers = [
-      'Rank', 'Participant Name', 'Email', 'Role / Type', 'Score (%)',
+      'Rank', 'Participant Name', 'Phone', 'Email', 'Role / Type', 'Score (%)',
       'Correct Answers', 'Total Questions', 'Time Taken (s)', 'Time Formatted', 'Submitted Date', 'Quiz Code'
     ]
 
     const rows = rankedResults.map((r, idx) => {
       const name = r.user?.name || r.guestName || 'Guest Participant'
+      const phone = r.guestPhone || 'N/A'
       const email = r.user?.email || r.guestEmail || 'N/A'
       const role = r.user ? (r.user.role || 'Student') : 'Guest'
       const timeStr = r.timeTaken > 0 ? `${Math.floor(r.timeTaken / 60)}m ${r.timeTaken % 60}s` : '-'
@@ -114,6 +116,7 @@ export default function AdminResults({
       return [
         idx + 1,
         name,
+        phone,
         email,
         role,
         r.score,
@@ -141,13 +144,14 @@ export default function AdminResults({
 
   // ── "By Participant" Grouping ──
   const groupedByStudent = results.reduce((acc, result) => {
-    const uid = result.user?._id || result.user?.email || result.guestEmail
+    const uid = result.user?._id || result.user?.email || result.guestPhone || result.guestEmail || result.guestName
     if (!uid) return acc
 
     if (!acc[uid]) {
       acc[uid] = {
         user: result.user || {
           name: result.guestName || 'Guest',
+          phone: result.guestPhone || '',
           email: result.guestEmail || ''
         },
         attempts: [],
@@ -237,6 +241,11 @@ export default function AdminResults({
                   {currentQuiz.category && (
                     <span className={styles.quizTypePill} style={{ background: 'rgba(255,255,255,0.06)' }}>
                       {currentQuiz.category}
+                    </span>
+                  )}
+                  {currentQuiz.acceptingResponses === false && (
+                    <span className={styles.quizTypePill} style={{ background: 'rgba(239,68,68,0.16)', color: '#fca5a5' }}>
+                      Closed
                     </span>
                   )}
                 </div>
@@ -368,7 +377,9 @@ export default function AdminResults({
                   <tbody>
                     {rankedResults.map((r, index) => {
                       const name = r.user?.name || r.guestName || 'Guest Participant'
+                      const phone = r.guestPhone || ''
                       const email = r.user?.email || r.guestEmail || ''
+                      const contactText = [phone ? `📞 ${phone}` : '', email].filter(Boolean).join(' • ')
                       const isGuest = !r.user
                       const avatarChar = name?.[0]?.toUpperCase() || '?'
                       const timeStr = r.timeTaken > 0
@@ -397,7 +408,7 @@ export default function AdminResults({
                                     {isGuest ? 'Guest' : (r.user?.role || 'Student')}
                                   </span>
                                 </div>
-                                {email && <div className={styles.participantEmail}>{email}</div>}
+                                {contactText && <div className={styles.participantEmail}>{contactText}</div>}
                               </div>
                             </div>
                           </td>
@@ -530,15 +541,17 @@ export default function AdminResults({
           ) : (
             <div className={styles.studentList}>
               {filteredStudents.map(({ user: u, attempts, avgScore, best, isGuest }) => {
-                const isOpen = expandedStudent === (u._id || u.email)
+                const participantKey = u._id || u.phone || u.email || u.name
+                const isOpen = expandedStudent === participantKey
+                const contactLine = [u.phone ? `📞 ${u.phone}` : '', u.email].filter(Boolean).join(' • ')
                 return (
                   <div
-                    key={u._id || u.email}
+                    key={participantKey}
                     className={`${styles.studentCard} ${isOpen ? styles.studentCardOpen : ''}`}>
 
                     <div
                       className={styles.studentRow}
-                      onClick={() => setExpandedStudent(isOpen ? null : (u._id || u.email))}>
+                      onClick={() => setExpandedStudent(isOpen ? null : participantKey)}>
 
                       <div
                         className={styles.studentAvatar}
@@ -559,7 +572,7 @@ export default function AdminResults({
                             </span>
                           )}
                         </div>
-                        <div className={styles.studentEmail}>{u.email}</div>
+                        <div className={styles.studentEmail}>{contactLine || 'Guest Participant'}</div>
                       </div>
 
                       <div className={styles.studentSummaryStats}>
@@ -681,7 +694,8 @@ export default function AdminResults({
       )}
       {activeSheetResult && (() => {
         const candidateName = activeSheetResult.user?.name || activeSheetResult.guestName || 'Guest Participant'
-        const candidateEmail = activeSheetResult.user?.email || activeSheetResult.guestEmail || 'No email provided'
+        const candidatePhone = activeSheetResult.guestPhone || ''
+        const candidateEmail = activeSheetResult.user?.email || activeSheetResult.guestEmail || ''
         const isGuest = !activeSheetResult.user
         const quizTitle = activeSheetResult.quiz?.title || 'Quiz'
         const questions = getQuestionsForResult(activeSheetResult)
@@ -719,7 +733,9 @@ export default function AdminResults({
                     </span>
                   </div>
                   <div className={styles.sheetCandidateMeta}>
-                    <span>📧 {candidateEmail}</span>
+                    {candidatePhone && <span>📞 {candidatePhone}</span>}
+                    {candidateEmail && <span>📧 {candidateEmail}</span>}
+                    {!candidatePhone && !candidateEmail && <span>Guest Participant</span>}
                     <span>📝 {quizTitle}</span>
                     <span>⏱️ {timeStr}</span>
                     <span>📅 {dateStr}</span>

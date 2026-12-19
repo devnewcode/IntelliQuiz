@@ -4,6 +4,7 @@ import Result from '../../../lib/models/Result'
 import Quiz from '@/lib/models/Quiz'
 import { verifyToken, getTokenFromRequest } from '../../../lib/auth'
 import { gradeQuiz } from '../../../lib/scoring'
+import { normalizePhone, isValidPhone, isValidOptionalEmail } from '../../../lib/phone'
 
 export async function GET(request) {
   try {
@@ -36,12 +37,12 @@ export async function GET(request) {
         .sort({ completedAt: -1 })
 
       adminQuizzes = await Quiz.find({ isActive: true })
-        .select('title quizCode category difficulty createdAt isPublic questions')
+        .select('title quizCode category difficulty createdAt isPublic acceptingResponses questions')
         .sort({ createdAt: -1 })
 
     } else if (decoded.role === 'admin') {
       const adminQuizDocs = await Quiz.find({ createdBy: decoded.id, isActive: true })
-        .select('title quizCode category difficulty createdAt isPublic questions')
+        .select('title quizCode category difficulty createdAt isPublic acceptingResponses questions')
         .sort({ createdAt: -1 })
 
       adminQuizzes = adminQuizDocs
@@ -77,10 +78,22 @@ export async function POST(request) {
     const decoded = token ? verifyToken(token) : null
 
     const body = await request.json()
-    const { quizId, answers, timeTaken, guestName, guestEmail } = body
+    const { quizId, answers, timeTaken, guestName, guestPhone, guestEmail } = body
 
-    if (!decoded && (!guestName || !guestEmail)) {
-      return NextResponse.json({ message: 'Login or provide name and email to submit' }, { status: 401 })
+    const cleanName = (guestName || '').trim()
+    const cleanEmail = (guestEmail || '').trim().toLowerCase()
+    const normalizedPhone = guestPhone ? normalizePhone(guestPhone) : ''
+
+    if (!decoded) {
+      if (!cleanName) {
+        return NextResponse.json({ message: 'Please enter your full name to submit.' }, { status: 400 })
+      }
+      if (!isValidPhone(guestPhone)) {
+        return NextResponse.json({ message: 'Please enter a valid 10-digit phone number to submit.' }, { status: 400 })
+      }
+      if (!isValidOptionalEmail(cleanEmail)) {
+        return NextResponse.json({ message: 'Please enter a valid email address or leave it blank.' }, { status: 400 })
+      }
     }
 
     if (!quizId || !Array.isArray(answers)) {
@@ -93,6 +106,26 @@ export async function POST(request) {
     const quiz = await Quiz.findOne({ _id: quizId, isActive: true })
     if (!quiz) {
       return NextResponse.json({ message: 'Quiz not found' }, { status: 404 })
+    }
+
+    if (quiz.acceptingResponses === false) {
+      return NextResponse.json(
+        { closed: true, message: 'This quiz is currently closed and no longer accepting responses.' },
+        { status: 403 }
+      )
+    }
+
+    if (!decoded && normalizedPhone) {
+      const existing = await Result.findOne({ quiz: quizId, guestPhone: normalizedPhone }).select('_id')
+      if (existing) {
+        return NextResponse.json(
+          {
+            alreadyAttempted: true,
+            message: 'You have already submitted this quiz with this phone number.'
+          },
+          { status: 409 }
+        )
+      }
     }
 
     // All grading logic lives in scoring.js
@@ -110,8 +143,9 @@ export async function POST(request) {
       totalQuestions,
       correctAnswers: correctCount,
       timeTaken: timeTaken || 0,
-      guestName: guestName || '',
-      guestEmail: guestEmail || '',
+      guestName: cleanName,
+      guestPhone: normalizedPhone,
+      guestEmail: cleanEmail,
     })
 
     return NextResponse.json({
@@ -123,10 +157,20 @@ export async function POST(request) {
         correctAnswers: correctCount,
         totalQuestions,
         timeTaken: timeTaken || 0,
-        review,
+        completedAt: resultDoc.completedAt,
+        ...(decoded ? { review } : {}),
       },
     })
   } catch (error) {
+    if (error?.code === 11000) {
+      return NextResponse.json(
+        {
+          alreadyAttempted: true,
+          message: 'You have already submitted this quiz with this phone number.'
+        },
+        { status: 409 }
+      )
+    }
     console.error('Save result error:', error)
     return NextResponse.json(
       { message: 'Failed to save result' },

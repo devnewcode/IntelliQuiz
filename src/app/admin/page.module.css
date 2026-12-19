@@ -759,6 +759,16 @@
   border-radius: var(--radius-xs);
   font-size: 11px;
 }
+.statusLive {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.statusClosed {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
 
 .quizFooterMeta {
   display: flex;
