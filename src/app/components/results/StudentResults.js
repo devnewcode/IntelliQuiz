@@ -16,16 +16,15 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('newest') // 'newest' | 'highest' | 'lowest'
 
-  // Stats (exclude private quizzes with hidden scores)
-  const scoredResults = results.filter(r => !r.hideResults && typeof r.score === 'number')
+  // Stats
   const myStats = {
     total: results.length,
-    avgScore: scoredResults.length > 0
-      ? Math.round(scoredResults.reduce((a, r) => a + r.score, 0) / scoredResults.length)
+    avgScore: results.length > 0
+      ? Math.round(results.reduce((a, r) => a + r.score, 0) / results.length)
       : 0,
-    excellent: scoredResults.filter(r => r.score >= 80).length,
-    good: scoredResults.filter(r => r.score >= 60 && r.score < 80).length,
-    needsWork: scoredResults.filter(r => r.score < 60).length
+    excellent: results.filter(r => r.score >= 80).length,
+    good: results.filter(r => r.score >= 60 && r.score < 80).length,
+    needsWork: results.filter(r => r.score < 60).length
   }
 
   // Filter & Search
@@ -34,21 +33,17 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
     const matchesSearch = title.toLowerCase().includes(searchQuery.toLowerCase())
 
     let matchesFilter = true
-    if (filter !== 'all' && (result.hideResults || typeof result.score !== 'number')) {
-      matchesFilter = false
-    } else {
-      if (filter === 'excellent') matchesFilter = result.score >= 80
-      if (filter === 'good') matchesFilter = result.score >= 60 && result.score < 80
-      if (filter === 'needsWork') matchesFilter = result.score < 60
-    }
+    if (filter === 'excellent') matchesFilter = result.score >= 80
+    if (filter === 'good') matchesFilter = result.score >= 60 && result.score < 80
+    if (filter === 'needsWork') matchesFilter = result.score < 60
 
     return matchesSearch && matchesFilter
   })
 
   // Sort
   processedResults = [...processedResults].sort((a, b) => {
-    if (sortBy === 'highest') return (b.score ?? -1) - (a.score ?? -1)
-    if (sortBy === 'lowest') return (a.score ?? 999) - (b.score ?? 999)
+    if (sortBy === 'highest') return b.score - a.score
+    if (sortBy === 'lowest') return a.score - b.score
     return new Date(b.completedAt) - new Date(a.completedAt)
   })
 
@@ -190,9 +185,7 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
         </div>
       ) : (
         <div className={styles.resultsGrid}>
-          {processedResults.map((result) => {
-            const isHidden = Boolean(result.hideResults || typeof result.score !== 'number')
-            return (
+          {processedResults.map((result) => (
             <div key={result._id} className={styles.quizCard}>
               <div className={styles.quizHeader}>
                 <h3 className={styles.quizTitle}>
@@ -203,17 +196,10 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
                     </span>
                   )}
                 </h3>
-                {isHidden ? (
-                  <div className={styles.scoreBadge} style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
-                    <span className={styles.scoreEmoji}>✓</span>
-                    <span className={styles.scoreValue}>Submitted</span>
-                  </div>
-                ) : (
-                  <div className={`${styles.scoreBadge} ${getScoreColor(result.score)}`}>
-                    <span className={styles.scoreEmoji}>{getScoreEmoji(result.score)}</span>
-                    <span className={styles.scoreValue}>{result.score}%</span>
-                  </div>
-                )}
+                <div className={`${styles.scoreBadge} ${getScoreColor(result.score)}`}>
+                  <span className={styles.scoreEmoji}>{getScoreEmoji(result.score)}</span>
+                  <span className={styles.scoreValue}>{result.score}%</span>
+                </div>
               </div>
               <div className={styles.resultDetails}>
                 <div className={styles.detailItem}>
@@ -223,14 +209,8 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
                     </svg>
                   </span>
                   <span className={styles.detailText}>
-                    {isHidden ? (
-                      'Private Event / Exam — Score hidden'
-                    ) : (
-                      <>
-                        <strong>{result.correctAnswers}</strong> of{' '}
-                        <strong>{result.totalQuestions}</strong> correct
-                      </>
-                    )}
+                    <strong>{result.correctAnswers}</strong> of{' '}
+                    <strong>{result.totalQuestions}</strong> correct
                   </span>
                 </div>
                 {result.timeTaken > 0 && (
@@ -265,16 +245,13 @@ export default function StudentResults({ results = [], getScoreColor, getScoreEm
                   </span>
                 </div>
               </div>
-              {!isHidden && (
-                <div className={styles.progressBar}>
-                  <div
-                    className={`${styles.progressFill} ${getScoreColor(result.score)}`}
-                    style={{ width: `${result.score}%` }} />
-                </div>
-              )}
+              <div className={styles.progressBar}>
+                <div
+                  className={`${styles.progressFill} ${getScoreColor(result.score)}`}
+                  style={{ width: `${result.score}%` }} />
+              </div>
             </div>
-            )
-          })}
+          ))}
         </div>
       )}
     </>

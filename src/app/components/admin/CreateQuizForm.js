@@ -212,7 +212,7 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
               <span style={{ fontSize: '10.5px', color: 'var(--text-dim)', lineHeight: 1.35 }}>
                 {newQuiz.isPublic
                   ? 'Listed on /play & student dashboard; shows scorecard after submit.'
-                  : 'Event / Exam mode: code or link only, and hides scores after submit.'}
+                  : 'Event / Exam mode: code or link only; shows score after submit, hides answer key.'}
               </span>
             </div>
 

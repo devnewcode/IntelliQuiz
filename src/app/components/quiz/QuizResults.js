@@ -26,7 +26,7 @@ export default function QuizResults({
   answers,
   timeTaken,
   timeExpired,
-  hideResults = false,
+  hideAnswers = false,
   explanations = [],
   isFetchingExplanations,
   user,
@@ -35,7 +35,7 @@ export default function QuizResults({
   onGoHome,
   onGoAllResults,
 }) {
-  const isPrivateHidden = Boolean(hideResults || quiz?.isPublic === false)
+  const isPrivateHidden = Boolean(hideAnswers || quiz?.isPublic === false)
   const totalQuestions = quiz?.questions?.length || 0
   const wrongAnswersCount = totalQuestions - correctAnswersCount
 
@@ -71,7 +71,7 @@ export default function QuizResults({
     return (
       <div className={styles.container}>
         <div className={styles.nav}>
-          <h1 className={styles.navTitle}>Response Submitted</h1>
+          <h1 className={styles.navTitle}>Quiz Submitted</h1>
           <div className={styles.navRight}>
             <span className={styles.navUser}>{user.name}</span>
             <button className={styles.navBtn} onClick={onGoHome}>Home</button>
@@ -79,13 +79,18 @@ export default function QuizResults({
         </div>
 
         <div className={styles.scoreCard}>
-          <div className={styles.scoreEmoji}>{timeExpired ? '⏰' : '✅'}</div>
+          <div className={styles.scoreEmoji}>{timeExpired ? '⏰' : getScoreEmoji(score)}</div>
           <div className={styles.scoreTitle}>
-            {timeExpired ? 'Time Expired — Response Submitted!' : 'Response Submitted!'}
+            {timeExpired ? 'Time Expired — Submitted!' : 'Thank You! Quiz Submitted'}
           </div>
           <div className={styles.scoreQuiz}>{quiz?.title}</div>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '14.5px', maxWidth: '460px', margin: '12px auto 22px', lineHeight: 1.6 }}>
-            Thank you for participating! Your response has been recorded. Scores and answers for this private quiz are kept hidden and will be shared by the organizers.
+          <div className={styles.scoreBig}>{score}%</div>
+          <div className={styles.gradeBadge}>
+            <span>{correctAnswersCount} / {totalQuestions} Correct</span>
+            <span className={styles.gradeLabel}>• {Math.floor(timeTaken / 60)}m {timeTaken % 60}s</span>
+          </div>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '14px', maxWidth: '460px', margin: '16px auto 22px', lineHeight: 1.6 }}>
+            Thank you for participating! Your score has been recorded. Answer keys for this private quiz are kept hidden.
           </p>
           <div className={styles.scoreActions}>
             <button className={styles.btnPrimary} onClick={onTakeAnother}>

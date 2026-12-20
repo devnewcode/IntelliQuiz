@@ -86,7 +86,6 @@ function PlayContent() {
   const [score, setScore] = useState(0)
   const [correctAnswersCount, setCorrectAnswersCount] = useState(0)
   const [totalQuestionsCount, setTotalQuestionsCount] = useState(0)
-  const [hideScorecard, setHideScorecard] = useState(false)
   const [timeTaken, setTimeTaken] = useState(0)
   const [submittedAt, setSubmittedAt] = useState(null)
 
@@ -171,8 +170,6 @@ function PlayContent() {
 
       if (res.ok && data.success && data.result) {
         clearPlayProgress(dataQuiz._id)
-        const shouldHide = Boolean(data.result.hideResults || dataQuiz.isPublic === false)
-        setHideScorecard(shouldHide)
         setScore(data.result.score ?? 0)
         setCorrectAnswersCount(data.result.correctAnswers ?? 0)
         setTotalQuestionsCount(data.result.totalQuestions || dataQuiz.questions?.length || 0)
@@ -907,7 +904,7 @@ function PlayContent() {
     const wrongAnswersCount = Math.max(0, totalQuestions - correctAnswersCount)
     const gradeInfo = getGradeInfo(score)
     const avgTimePerQuestion = timeTaken > 0 && totalQuestions > 0 ? Math.round(timeTaken / totalQuestions) : null
-    const isPrivateEventQuiz = Boolean(hideScorecard || quiz.isPublic === false)
+    const isPrivateEventQuiz = quiz.isPublic === false
     const isCodeOrPrivateQuiz = Boolean(codeParam || codeQuiz || isPrivateEventQuiz)
 
     return (
@@ -915,7 +912,7 @@ function PlayContent() {
 
         <div className={quizStyles.nav}>
           <h1 className={quizStyles.navTitle}>
-            {isPrivateEventQuiz ? 'Response Submitted' : 'Quiz Results'}
+            {isPrivateEventQuiz ? 'Quiz Submitted' : 'Quiz Results'}
           </h1>
           <div className={quizStyles.navRight}>
             <span className={quizStyles.navUser}>{guestName}</span>
@@ -927,19 +924,21 @@ function PlayContent() {
 
         <div className={quizStyles.scoreCard}>
           <div className={quizStyles.scoreEmoji}>
-            {timeExpired ? '⏰' : isPrivateEventQuiz ? '✅' : getScoreEmoji(score)}
+            {timeExpired ? '⏰' : getScoreEmoji(score)}
           </div>
           <div className={quizStyles.scoreTitle}>
-            {isPrivateEventQuiz
-              ? (timeExpired ? 'Time Expired — Response Submitted!' : 'Response Submitted!')
-              : (timeExpired ? 'Time Expired — Quiz Completed!' : 'Quiz Completed!')}
+            {timeExpired ? 'Time Expired — Submitted!' : 'Thank You! Quiz Submitted'}
           </div>
           <div className={quizStyles.scoreQuiz}>{quiz.title}</div>
+          <div className={quizStyles.scoreBig}>{score}%</div>
 
-          {!isPrivateEventQuiz && (
+          {isPrivateEventQuiz ? (
+            <div className={quizStyles.gradeBadge}>
+              <span>{correctAnswersCount} / {totalQuestions} Correct</span>
+              <span className={quizStyles.gradeLabel}>• {Math.floor(timeTaken / 60)}m {timeTaken % 60}s</span>
+            </div>
+          ) : (
             <>
-              <div className={quizStyles.scoreBig}>{score}%</div>
-
               <div className={quizStyles.gradeBadge}>
                 <span>{gradeInfo.grade}</span>
                 <span className={quizStyles.gradeLabel}>• {gradeInfo.label}</span>
@@ -985,12 +984,6 @@ function PlayContent() {
                   <div className={styles.receiptValue}>{guestEmail.trim()}</div>
                 </div>
               )}
-              {isPrivateEventQuiz && (
-                <div>
-                  <span className={styles.receiptLabel}>Time Taken</span>
-                  <div className={styles.receiptValue}>{Math.floor(timeTaken / 60)}m {timeTaken % 60}s</div>
-                </div>
-              )}
               {submittedAt && (
                 <div>
                   <span className={styles.receiptLabel}>Submitted At</span>
@@ -1001,9 +994,7 @@ function PlayContent() {
               )}
             </div>
             <p className={styles.receiptNote}>
-              {isPrivateEventQuiz
-                ? 'Thank you for participating! Your response has been saved. Results will be announced by the organizers.'
-                : 'Thank you for participating! Answer keys are kept hidden while the quiz is live.'}
+              Thank you for participating! Answer keys are kept hidden while the quiz is live.
             </p>
           </div>
 

@@ -63,9 +63,7 @@ export async function GET(request) {
         if (obj.quiz?.isPublic === false) {
           return {
             ...obj,
-            hideResults: true,
-            score: null,
-            correctAnswers: null,
+            hideAnswers: true,
             answers: []
           }
         }
@@ -175,24 +173,20 @@ export async function POST(request) {
       guestEmail: cleanEmail,
     })
 
-    const hideResults = quiz.isPublic === false
+    const hideAnswers = quiz.isPublic === false
 
     return NextResponse.json({
       success: true,
       message: 'Result saved successfully!',
       result: {
         id: resultDoc._id,
-        hideResults,
+        hideAnswers,
+        score,
+        correctAnswers: correctCount,
         totalQuestions,
         timeTaken: timeTaken || 0,
         completedAt: resultDoc.completedAt,
-        ...(hideResults
-          ? {}
-          : {
-              score,
-              correctAnswers: correctCount,
-              ...(decoded ? { review } : {}),
-            }),
+        ...(!hideAnswers && decoded ? { review } : {}),
       },
     })
   } catch (error) {
