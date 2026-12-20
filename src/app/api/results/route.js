@@ -2,25 +2,17 @@ import { NextResponse } from 'next/server'
 import dbConnect from '../../../lib/mongodb'
 import Result from '../../../lib/models/Result'
 import Quiz from '@/lib/models/Quiz'
-import { verifyToken, getTokenFromRequest } from '../../../lib/auth'
+import { verifyActiveUser } from '../../../lib/auth'
 import { gradeQuiz } from '../../../lib/scoring'
 import { normalizePhone, isValidPhone, isValidOptionalEmail } from '../../../lib/phone'
 
 export async function GET(request) {
   try {
-    const token = getTokenFromRequest(request)
-    if (!token) {
-      return NextResponse.json(
-        { message: 'Authentication required' },
-        { status: 401 }
-      )
-    }
-
-    const decoded = verifyToken(token)
+    const decoded = await verifyActiveUser(request)
 
     if (!decoded) {
       return NextResponse.json(
-        { message: 'Invalid token' },
+        { message: 'Authentication required or account inactive' },
         { status: 401 }
       )
     }
@@ -86,8 +78,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const token = getTokenFromRequest(request)
-    const decoded = token ? verifyToken(token) : null
+    const decoded = await verifyActiveUser(request)
 
     const body = await request.json()
     const { quizId, answers, timeTaken, guestName, guestPhone, guestEmail } = body

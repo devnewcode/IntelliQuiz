@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { retrieveRelevantChunks } from '../../../lib/rag/retrieve'
 import SourceDocument from '../../../lib/models/SourceDocument'
 import dbConnect from '../../../lib/mongodb'
-import { verifyToken, getTokenFromRequest } from '../../../lib/auth'
+import { verifyActiveUser } from '../../../lib/auth'
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
@@ -77,17 +77,15 @@ async function generateAndValidate(model, promptText) {
 export async function POST(request) {
   try {
     // ── Authentication Check ──
-    const token = getTokenFromRequest(request)
-    if (!token) {
+    const decoded = await verifyActiveUser(request)
+    if (!decoded) {
       return NextResponse.json(
         { message: 'Authentication required to generate quizzes' },
         { status: 401 }
       )
     }
 
-    const decoded = verifyToken(token)
-
-    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+    if (decoded.role !== 'admin' && decoded.role !== 'superadmin') {
       return NextResponse.json(
         { message: 'Admin access required to generate quizzes' },
         { status: 403 }

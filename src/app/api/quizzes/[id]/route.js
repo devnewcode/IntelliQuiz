@@ -1,21 +1,19 @@
 import { NextResponse } from 'next/server'
 import dbConnect from '../../../../lib/mongodb'
 import Quiz from '../../../../lib/models/Quiz'
-import { verifyToken, getTokenFromRequest } from '../../../../lib/auth'
+import { verifyActiveUser } from '../../../../lib/auth'
 
 export async function PUT(request, context) {
   try {
-    const token = getTokenFromRequest(request)
-    if (!token) {
+    const decoded = await verifyActiveUser(request)
+    if (!decoded) {
       return NextResponse.json(
         { message: 'Authentication required' },
         { status: 401 }
       )
     }
 
-    const decoded = verifyToken(token)
-
-    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+    if (decoded.role !== 'admin' && decoded.role !== 'superadmin') {
       return NextResponse.json(
         { message: 'Admin access required' },
         { status: 403 }
@@ -107,17 +105,15 @@ export async function PUT(request, context) {
 
 export async function DELETE(request, context) {
   try {
-    const token = getTokenFromRequest(request)
-    if (!token) {
+    const decoded = await verifyActiveUser(request)
+    if (!decoded) {
       return NextResponse.json(
         { message: 'Authentication required' },
         { status: 401 }
       )
     }
-
-    const decoded = verifyToken(token)
     
-    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+    if (decoded.role !== 'admin' && decoded.role !== 'superadmin') {
       return NextResponse.json(
         { message: 'Admin access required' },
         { status: 403 }
@@ -157,16 +153,15 @@ export async function DELETE(request, context) {
 
 export async function PATCH(request, context) {
   try {
-    const token = getTokenFromRequest(request)
-    if (!token) {
+    const decoded = await verifyActiveUser(request)
+    if (!decoded) {
       return NextResponse.json(
         { message: 'Authentication required' },
         { status: 401 }
       )
     }
 
-    const decoded = verifyToken(token)
-    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+    if (decoded.role !== 'admin' && decoded.role !== 'superadmin') {
       return NextResponse.json(
         { message: 'Admin access required' },
         { status: 403 }

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI } from '@google/genai'
-import { verifyToken, getTokenFromRequest } from '../../../../lib/auth'
+import { verifyActiveUser } from '../../../../lib/auth'
 import { functionDeclarations, executeTool } from '../../../../lib/agent/adminTools'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
@@ -49,13 +49,11 @@ Guidelines:
 
 export async function POST(request) {
   try {
-    const token = getTokenFromRequest(request)
-    if (!token) {
+    const decoded = await verifyActiveUser(request)
+    if (!decoded) {
       return NextResponse.json({ message: 'Authentication required' }, { status: 401 })
     }
-
-    const decoded = verifyToken(token)
-    if (!decoded || (decoded.role !== 'admin' && decoded.role !== 'superadmin')) {
+    if (decoded.role !== 'admin' && decoded.role !== 'superadmin') {
       return NextResponse.json({ message: 'Admin privileges required' }, { status: 403 })
     }
 

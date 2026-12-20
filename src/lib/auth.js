@@ -128,3 +128,48 @@ export function getTokenFromRequest(request) {
 
   return null
 }
+
+export function clearAuthCookie(response) {
+  response.cookies.set({
+    name: AUTH_COOKIE_NAME,
+    value: '',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0
+  })
+  return response
+}
+
+/**
+ * Verifies the request JWT and confirms the user still exists and is active in MongoDB.
+ * Returns a sanitized user object or null if unauthenticated, deleted, or deactivated.
+ */
+export async function verifyActiveUser(request) {
+  const token = getTokenFromRequest(request)
+  if (!token) return null
+
+  const decoded = verifyToken(token)
+  if (!decoded?.id) return null
+
+  try {
+    await dbConnect()
+    const user = await User.findOne({ _id: decoded.id, isActive: true })
+      .select('username name email role')
+      .lean()
+
+    if (!user) return null
+
+    return {
+      id: String(user._id),
+      username: user.username,
+      name: user.name,
+      email: user.email,
+      role: user.role
+    }
+  } catch (error) {
+    console.error('Active user verification error:', error)
+    return null
+  }
+}

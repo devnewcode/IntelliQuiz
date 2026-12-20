@@ -1,29 +1,21 @@
 import { NextResponse } from 'next/server'
-import { verifyToken, getTokenFromRequest } from '../../../../lib/auth'
+import { verifyActiveUser, clearAuthCookie } from '../../../../lib/auth'
 
 export async function GET(request) {
   try {
-    const token = getTokenFromRequest(request)
-    
-    if (!token) {
-      return NextResponse.json(
-        { message: 'No token provided' },
+    const user = await verifyActiveUser(request)
+
+    if (!user) {
+      const response = NextResponse.json(
+        { message: 'Invalid session or account no longer exists' },
         { status: 401 }
       )
-    }
-
-    const decoded = verifyToken(token)
-
-    if (!decoded) {
-      return NextResponse.json(
-        { message: 'Invalid token' },
-        { status: 401 }
-      )
+      return clearAuthCookie(response)
     }
 
     return NextResponse.json({
       success: true,
-      user: decoded
+      user
     })
   } catch (error) {
     console.error('Token verification error:', error)
