@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import dbConnect from '../../../../../lib/mongodb'
 import Quiz from '../../../../../lib/models/Quiz'
+import Result from '../../../../../lib/models/Result'
 import { verifyToken, getTokenFromRequest } from '../../../../../lib/auth'
 
 export async function GET(request, context) {
@@ -42,6 +43,19 @@ export async function GET(request, context) {
         },
         { status: 403 }
       )
+    }
+
+    if (!isAdmin && decoded?.id && quiz.isPublic === false) {
+      const existingAttempt = await Result.findOne({ quiz: quiz._id, user: decoded.id }).select('_id')
+      if (existingAttempt) {
+        return NextResponse.json(
+          {
+            alreadyAttempted: true,
+            message: 'You have already submitted this quiz.'
+          },
+          { status: 409 }
+        )
+      }
     }
 
     const quizObj = quiz.toObject()

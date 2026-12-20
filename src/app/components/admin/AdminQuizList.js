@@ -5,7 +5,7 @@ import styles from '../../admin/page.module.css'
 export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatus, isSubmitting }) {
   const [previewQuizId, setPreviewQuizId] = useState(null)
   const [copiedId, setCopiedId] = useState(null)
-  const [copiedLinkId, setCopiedLinkId] = useState(null)
+  const [copiedLinkKey, setCopiedLinkKey] = useState(null)
 
   const getDifficultyClass = (diff) => {
     if (diff === 'easy') return styles.diffEasy
@@ -20,12 +20,12 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatu
     setTimeout(() => setCopiedId(null), 2000)
   }
 
-  const copyPlayLink = (code, id) => {
-    if (!code || typeof window === 'undefined') return
-    const url = `${window.location.origin}/play?code=${encodeURIComponent(code)}`
+  const copyUrl = (path, key) => {
+    if (typeof window === 'undefined') return
+    const url = `${window.location.origin}${path}`
     navigator.clipboard.writeText(url)
-    setCopiedLinkId(id)
-    setTimeout(() => setCopiedLinkId(null), 2000)
+    setCopiedLinkKey(key)
+    setTimeout(() => setCopiedLinkKey(null), 2000)
   }
 
   if (quizzes.length === 0) {
@@ -45,6 +45,11 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatu
       {quizzes.map(quiz => {
         const isPreviewing = previewQuizId === quiz._id
         const isAccepting = quiz.acceptingResponses !== false
+        const hasPasscode = Boolean(quiz.passcode || quiz.hasPasscode)
+        const directPath = quiz.quizCode
+          ? `/play?code=${encodeURIComponent(quiz.quizCode)}`
+          : '/play'
+        const canShareDirect = Boolean(quiz.quizCode || quiz.isPublic)
 
         return (
           <div key={quiz._id} className={styles.quizItem}>
@@ -93,15 +98,7 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatu
 
             <div className={styles.quizBadgeRow}>
               {quiz.quizCode && (
-                <div style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'var(--purple-12)',
-                  padding: '2.5px 8px',
-                  borderRadius: 'var(--radius-xs)',
-                  border: '1px solid var(--purple-25)',
-                }}>
+                <div className={styles.codeBadgeGroup}>
                   <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--primary-200)', fontFamily: 'monospace' }}>
                     CODE: {quiz.quizCode}
                   </span>
@@ -111,19 +108,28 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatu
                     onClick={() => copyCode(quiz.quizCode, quiz._id)}>
                     {copiedId === quiz._id ? 'Copied' : 'Copy'}
                   </button>
-                  <span style={{ color: 'var(--border-default)', fontSize: '10px' }}>|</span>
-                  <button
-                    type="button"
-                    style={{ background: 'none', border: 'none', color: 'var(--primary-200)', cursor: 'pointer', fontSize: '10.5px', fontWeight: 600, padding: '0 2px' }}
-                    onClick={() => copyPlayLink(quiz.quizCode, quiz._id)}>
-                    {copiedLinkId === quiz._id ? 'Link Copied' : 'Copy Link'}
-                  </button>
                 </div>
               )}
 
               <span className={`${styles.metaBadge} ${isAccepting ? styles.statusLive : styles.statusClosed}`}>
                 {isAccepting ? '● Live' : '⏸ Closed'}
               </span>
+
+              {quiz.isPublic ? (
+                <span className={`${styles.metaBadge} ${styles.accessPublic}`}>
+                  Public Feed
+                </span>
+              ) : (
+                <span className={`${styles.metaBadge} ${styles.accessPrivate}`}>
+                  Private (Code Only)
+                </span>
+              )}
+
+              {hasPasscode && (
+                <span className={`${styles.metaBadge} ${styles.accessPasscode}`}>
+                  Passcode Protected
+                </span>
+              )}
 
               <span className={styles.metaBadge}>
                 {quiz.category || 'General'}
@@ -140,23 +146,34 @@ export default function AdminQuizList({ quizzes, onEdit, onDelete, onToggleStatu
               <span className={styles.metaBadge}>
                 {quiz.timerEnabled ? `${quiz.timeLimit} mins` : 'No Timer'}
               </span>
-
-              {quiz.isPublic ? (
-                <span className={`${styles.metaBadge} ${styles.accessPublic}`}>
-                  Public Feed
-                </span>
-              ) : (
-                <span className={`${styles.metaBadge} ${styles.accessPrivate}`}>
-                  Private (Code Only)
-                </span>
-              )}
-
-              {quiz.isPublic && (quiz.passcode || quiz.hasPasscode) && (
-                <span className={`${styles.metaBadge} ${styles.accessPasscode}`}>
-                  Passcode Protected
-                </span>
-              )}
             </div>
+
+            {canShareDirect && (
+              <div className={styles.shareLinkBar}>
+                <div className={styles.shareLinkText}>
+                  <span className={styles.shareLinkLabel}>
+                    {quiz.quizCode ? 'Direct Quiz URL:' : 'Public Play URL:'}
+                  </span>
+                  <code className={styles.shareLinkCode}>{directPath}</code>
+                </div>
+                <div className={styles.shareLinkActions}>
+                  <button
+                    type="button"
+                    className={styles.shareCopyBtn}
+                    onClick={() => copyUrl(directPath, `direct_${quiz._id}`)}>
+                    {copiedLinkKey === `direct_${quiz._id}` ? '✓ Link Copied!' : '🔗 Copy Play Link'}
+                  </button>
+                  {quiz.isPublic && quiz.quizCode && (
+                    <button
+                      type="button"
+                      className={styles.shareSecondaryBtn}
+                      onClick={() => copyUrl('/play', `public_${quiz._id}`)}>
+                      {copiedLinkKey === `public_${quiz._id}` ? '✓ Copied!' : 'Copy /play'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className={styles.quizFooterMeta}>
               <span>Created by: <strong>{quiz.createdBy?.name || 'Admin'}</strong></span>

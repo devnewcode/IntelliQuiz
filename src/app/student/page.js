@@ -31,6 +31,7 @@ export default function Student() {
 
   const [explanations, setExplanations] = useState([])
   const [isFetchingExplanations, setIsFetchingExplanations] = useState(false)
+  const [hidePrivateResults, setHidePrivateResults] = useState(false)
 
   const answersRef = useRef({})
   useEffect(() => { answersRef.current = answers }, [answers])
@@ -95,10 +96,11 @@ export default function Student() {
       if (res.ok && data.success) {
         return data.result
       }
+      return { error: data.message || 'Failed to save result', status: res.status }
     } catch (e) {
       console.error('Failed to save result:', e)
     }
-    return null
+    return { error: 'Network error while saving result' }
   }
 
   const fetchExplanationsFromReview = async (review) => {
@@ -156,6 +158,7 @@ export default function Student() {
     setTabSwitchCount(0)
     setShowTabWarning(false)
     setExplanations([])
+    setHidePrivateResults(quiz.isPublic === false)
 
     if (quiz.timerEnabled && quiz.timeLimit > 0) {
       const totalSeconds = quiz.timeLimit * 60
@@ -191,22 +194,31 @@ export default function Student() {
     })
 
     const graded = await saveResult(payloadAnswers, false)
-    if (graded) {
-      setScore(graded.score)
-      setCorrectAnswersCount(graded.correctAnswers)
-      if (graded.review) {
-        const updatedQuestions = selectedQuiz.questions.map((q) => {
-          const qid = String(q._id || q.id)
-          const rev = graded.review.find((r) => String(r.questionId) === qid)
-          const correctIdx = rev ? q.options.indexOf(rev.correctAnswerText) : -1
-          return { ...q, correctAnswer: correctIdx }
-        })
-        setSelectedQuiz(prev => ({ ...prev, questions: updatedQuestions }))
-        fetchExplanationsFromReview(graded.review)
+    if (graded && !graded.error) {
+      if (graded.hideResults || selectedQuiz.isPublic === false) {
+        setHidePrivateResults(true)
+      } else {
+        setScore(graded.score ?? 0)
+        setCorrectAnswersCount(graded.correctAnswers ?? 0)
+        if (graded.review) {
+          const updatedQuestions = selectedQuiz.questions.map((q) => {
+            const qid = String(q._id || q.id)
+            const rev = graded.review.find((r) => String(r.questionId) === qid)
+            const correctIdx = rev ? q.options.indexOf(rev.correctAnswerText) : -1
+            return { ...q, correctAnswer: correctIdx }
+          })
+          setSelectedQuiz(prev => ({ ...prev, questions: updatedQuestions }))
+          fetchExplanationsFromReview(graded.review)
+        }
+      }
+      setShowResults(true)
+    } else {
+      alert(graded?.error || 'Could not submit quiz. Please try again.')
+      if (graded?.status === 409 || graded?.status === 403) {
+        backToQuizList()
       }
     }
 
-    setShowResults(true)
     setIsSubmitting(false)
   }
 
@@ -226,25 +238,31 @@ export default function Student() {
     })
 
     const graded = await saveResult(payloadAnswers, true)
-    if (graded) {
-      setScore(graded.score)
-      setCorrectAnswersCount(graded.correctAnswers)
-      if (graded.review) {
-        const updatedQuestions = selectedQuiz.questions.map((q) => {
-          const qid = String(q._id || q.id)
-          const rev = graded.review.find((r) => String(r.questionId) === qid)
-          const correctIdx = rev ? q.options.indexOf(rev.correctAnswerText) : -1
-          return { ...q, correctAnswer: correctIdx }
-        })
-        setSelectedQuiz(prev => ({ ...prev, questions: updatedQuestions }))
-        fetchExplanationsFromReview(graded.review)
+    if (graded && !graded.error) {
+      if (graded.hideResults || selectedQuiz.isPublic === false) {
+        setHidePrivateResults(true)
+      } else {
+        setScore(graded.score ?? 0)
+        setCorrectAnswersCount(graded.correctAnswers ?? 0)
+        if (graded.review) {
+          const updatedQuestions = selectedQuiz.questions.map((q) => {
+            const qid = String(q._id || q.id)
+            const rev = graded.review.find((r) => String(r.questionId) === qid)
+            const correctIdx = rev ? q.options.indexOf(rev.correctAnswerText) : -1
+            return { ...q, correctAnswer: correctIdx }
+          })
+          setSelectedQuiz(prev => ({ ...prev, questions: updatedQuestions }))
+          fetchExplanationsFromReview(graded.review)
+        }
       }
+      setShowResults(true)
     } else {
-      setScore(0)
-      setCorrectAnswersCount(0)
+      alert(graded?.error || 'Could not submit quiz.')
+      if (graded?.status === 409 || graded?.status === 403) {
+        backToQuizList()
+      }
     }
 
-    setShowResults(true)
     setIsSubmitting(false)
   }
 
@@ -266,6 +284,7 @@ export default function Student() {
     setTabSwitchCount(0)
     setShowTabWarning(false)
     setExplanations([])
+    setHidePrivateResults(quiz.isPublic === false)
   }
 
   if (loading) return (
@@ -290,6 +309,7 @@ export default function Student() {
         answers={answers}
         timeTaken={timeTaken}
         timeExpired={timeExpired}
+        hideResults={hidePrivateResults || selectedQuiz.isPublic === false}
         explanations={explanations}
         isFetchingExplanations={isFetchingExplanations}
         user={user}

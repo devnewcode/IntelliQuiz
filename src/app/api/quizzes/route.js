@@ -22,9 +22,9 @@ export async function GET(request) {
     } else if (decoded?.role === 'admin') {
       filter = { isActive: true, createdBy: decoded.id }
     } else {
-      // Students and guests ONLY see public quizzes in the general feed.
+      // Students and guests ONLY see live public quizzes in the general feed.
       // Private quizzes are strictly accessed via Quiz Code!
-      filter = { isActive: true, isPublic: true }
+      filter = { isActive: true, isPublic: true, acceptingResponses: { $ne: false } }
     }
 
     const quizzes = await Quiz.find(filter)

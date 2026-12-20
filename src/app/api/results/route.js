@@ -54,9 +54,23 @@ export async function GET(request) {
         .sort({ completedAt: -1 })
 
     } else {
-      results = await Result.find({ user: decoded.id })
+      const studentResults = await Result.find({ user: decoded.id })
         .populate('quiz', 'title quizCode category difficulty isPublic')
         .sort({ completedAt: -1 })
+
+      results = studentResults.map((doc) => {
+        const obj = doc.toObject()
+        if (obj.quiz?.isPublic === false) {
+          return {
+            ...obj,
+            hideResults: true,
+            score: null,
+            correctAnswers: null,
+            answers: []
+          }
+        }
+        return obj
+      })
     }
 
     return NextResponse.json({
@@ -115,13 +129,26 @@ export async function POST(request) {
       )
     }
 
-    if (!decoded && normalizedPhone) {
-      const existing = await Result.findOne({ quiz: quizId, guestPhone: normalizedPhone }).select('_id')
-      if (existing) {
+    if (normalizedPhone) {
+      const existingByPhone = await Result.findOne({ quiz: quizId, guestPhone: normalizedPhone }).select('_id')
+      if (existingByPhone) {
         return NextResponse.json(
           {
             alreadyAttempted: true,
             message: 'You have already submitted this quiz with this phone number.'
+          },
+          { status: 409 }
+        )
+      }
+    }
+
+    if (decoded?.id && decoded.role === 'student' && quiz.isPublic === false) {
+      const existingByUser = await Result.findOne({ quiz: quizId, user: decoded.id }).select('_id')
+      if (existingByUser) {
+        return NextResponse.json(
+          {
+            alreadyAttempted: true,
+            message: 'You have already submitted this quiz.'
           },
           { status: 409 }
         )
@@ -148,17 +175,24 @@ export async function POST(request) {
       guestEmail: cleanEmail,
     })
 
+    const hideResults = quiz.isPublic === false
+
     return NextResponse.json({
       success: true,
       message: 'Result saved successfully!',
       result: {
         id: resultDoc._id,
-        score,
-        correctAnswers: correctCount,
+        hideResults,
         totalQuestions,
         timeTaken: timeTaken || 0,
         completedAt: resultDoc.completedAt,
-        ...(decoded ? { review } : {}),
+        ...(hideResults
+          ? {}
+          : {
+              score,
+              correctAnswers: correctCount,
+              ...(decoded ? { review } : {}),
+            }),
       },
     })
   } catch (error) {

@@ -8,14 +8,23 @@ export default function AdminResults({
   results = [],
   quizzes = [],
   getScoreColor,
-  getScoreEmoji
+  getScoreEmoji,
+  onResultsReset
 }) {
   const [activeView, setActiveView] = useState('quiz') // 'quiz' | 'student'
   const [selectedQuizId, setSelectedQuizId] = useState(() => {
     return quizzes[0]?._id || 'all'
   })
   const [copiedCode, setCopiedCode] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
   const [searchLeaderboard, setSearchLeaderboard] = useState('')
+
+  // State for Reset Results confirmation modal
+  const [resetModalOpen, setResetModalOpen] = useState(false)
+  const [resetConfirmText, setResetConfirmText] = useState('')
+  const [isResetting, setIsResetting] = useState(false)
+  const [resetError, setResetError] = useState('')
+  const [resetNotice, setResetNotice] = useState('')
 
   // State for "By Participant" view
   const [studentFilter, setStudentFilter] = useState('all')
@@ -95,6 +104,48 @@ export default function AdminResults({
     navigator.clipboard.writeText(code)
     setCopiedCode(true)
     setTimeout(() => setCopiedCode(false), 2000)
+  }
+
+  const handleCopyQuizLink = (quizObj) => {
+    if (!quizObj || typeof window === 'undefined') return
+    const path = quizObj.quizCode
+      ? `/play?code=${encodeURIComponent(quizObj.quizCode)}`
+      : '/play'
+    navigator.clipboard.writeText(`${window.location.origin}${path}`)
+    setCopiedLink(true)
+    setTimeout(() => setCopiedLink(false), 2000)
+  }
+
+  const handleOpenResetModal = () => {
+    setResetConfirmText('')
+    setResetError('')
+    setResetModalOpen(true)
+  }
+
+  const handleConfirmReset = async () => {
+    if (!currentQuiz || resetConfirmText.trim().toUpperCase() !== 'RESET') return
+    setIsResetting(true)
+    setResetError('')
+    try {
+      const token = localStorage.getItem('token')
+      const res = await fetch(`/api/quizzes/${currentQuiz._id}/results`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      })
+      const data = await res.json()
+      if (res.ok && data.success) {
+        onResultsReset?.(currentQuiz._id)
+        setResetModalOpen(false)
+        setResetNotice(data.message || `Cleared previous results for "${currentQuiz.title}".`)
+        setTimeout(() => setResetNotice(''), 5000)
+      } else {
+        setResetError(data.message || 'Failed to reset quiz results')
+      }
+    } catch {
+      setResetError('Network error while resetting results. Please try again.')
+    } finally {
+      setIsResetting(false)
+    }
   }
 
   const exportQuizLeaderboardCSV = () => {
@@ -252,18 +303,32 @@ export default function AdminResults({
               )}
             </div>
 
-            {currentQuiz?.quizCode && (
+            {currentQuiz && (currentQuiz.quizCode || currentQuiz.isPublic) && (
               <div className={styles.quizCodePill}>
-                <span>Code: {currentQuiz.quizCode}</span>
+                {currentQuiz.quizCode && <span>Code: {currentQuiz.quizCode}</span>}
+                {currentQuiz.quizCode && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCode(currentQuiz.quizCode)}
+                    className={styles.copyCodeBtn}>
+                    {copiedCode ? 'Copied' : 'Copy'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleCopyCode(currentQuiz.quizCode)}
+                  onClick={() => handleCopyQuizLink(currentQuiz)}
                   className={styles.copyCodeBtn}>
-                  {copiedCode ? 'Copied' : 'Copy'}
+                  {copiedLink ? 'Link Copied!' : 'Copy Play Link'}
                 </button>
               </div>
             )}
           </div>
+
+          {resetNotice && (
+            <div className={styles.resetSuccessBanner}>
+              ✓ {resetNotice}
+            </div>
+          )}
 
           <div className={styles.statsGrid}>
             <div className={styles.statCard}>
@@ -342,6 +407,14 @@ export default function AdminResults({
                     className={styles.filterBtn}
                     style={{ fontSize: '12px', padding: '6px 14px' }}>
                     ⬇ Export CSV
+                  </button>
+                )}
+                {selectedQuizId !== 'all' && quizResults.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleOpenResetModal}
+                    className={styles.resetDangerBtn}>
+                    🗑 Reset Results
                   </button>
                 )}
               </div>
@@ -902,6 +975,72 @@ export default function AdminResults({
           </div>
         )
       })()}
+      {resetModalOpen && currentQuiz && (
+        <div className={styles.modalOverlay} onClick={() => !isResetting && setResetModalOpen(false)}>
+          <div className={styles.resetModal} onClick={e => e.stopPropagation()}>
+            <div className={styles.resetModalHeader}>
+              <div className={styles.resetWarningIcon}>⚠️</div>
+              <div>
+                <h3 className={styles.resetModalTitle}>Reset Quiz Results?</h3>
+                <p className={styles.resetModalSubtitle}>
+                  This will permanently delete <strong>{quizResults.length}</strong> submission{quizResults.length === 1 ? '' : 's'} for{' '}
+                  <strong>&ldquo;{currentQuiz.title}&rdquo;</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className={styles.resetModalBody}>
+              <p className={styles.resetWarningText}>
+                All participant scores, phone numbers, and answer sheets for this quiz will be erased so the quiz can be reused for a fresh event. This cannot be undone.
+              </p>
+
+              <button
+                type="button"
+                onClick={exportQuizLeaderboardCSV}
+                className={styles.filterBtn}
+                style={{ alignSelf: 'flex-start', fontSize: '12px', padding: '6px 14px' }}>
+                ⬇ Export CSV Backup First
+              </button>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label className={styles.resetConfirmLabel}>
+                  Type <strong>RESET</strong> to confirm deletion:
+                </label>
+                <input
+                  type="text"
+                  value={resetConfirmText}
+                  onChange={e => setResetConfirmText(e.target.value)}
+                  placeholder="Type RESET"
+                  className={styles.resetConfirmInput}
+                  disabled={isResetting}
+                  autoFocus
+                />
+              </div>
+
+              {resetError && (
+                <div className={styles.resetErrorText}>{resetError}</div>
+              )}
+            </div>
+
+            <div className={styles.resetModalFooter}>
+              <button
+                type="button"
+                className={styles.viewSheetBtn}
+                onClick={() => setResetModalOpen(false)}
+                disabled={isResetting}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.resetConfirmBtn}
+                onClick={handleConfirmReset}
+                disabled={isResetting || resetConfirmText.trim().toUpperCase() !== 'RESET'}>
+                {isResetting ? 'Deleting Results…' : 'Permanently Delete Results'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }

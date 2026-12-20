@@ -170,6 +170,9 @@ export default function Results() {
             quizzes={quizzes}
             getScoreColor={getScoreColor}
             getScoreEmoji={getScoreEmoji}
+            onResultsReset={(quizId) => {
+              setResults(prev => prev.filter(r => String(r.quiz?._id || r.quiz) !== String(quizId)))
+            }}
           />
         ) : (
           <StudentResults

@@ -26,6 +26,7 @@ export default function QuizResults({
   answers,
   timeTaken,
   timeExpired,
+  hideResults = false,
   explanations = [],
   isFetchingExplanations,
   user,
@@ -34,6 +35,7 @@ export default function QuizResults({
   onGoHome,
   onGoAllResults,
 }) {
+  const isPrivateHidden = Boolean(hideResults || quiz?.isPublic === false)
   const totalQuestions = quiz?.questions?.length || 0
   const wrongAnswersCount = totalQuestions - correctAnswersCount
 
@@ -64,6 +66,36 @@ export default function QuizResults({
     if (reviewFilter === 'correct') return isCorrect
     return true
   })
+
+  if (isPrivateHidden) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.nav}>
+          <h1 className={styles.navTitle}>Response Submitted</h1>
+          <div className={styles.navRight}>
+            <span className={styles.navUser}>{user.name}</span>
+            <button className={styles.navBtn} onClick={onGoHome}>Home</button>
+          </div>
+        </div>
+
+        <div className={styles.scoreCard}>
+          <div className={styles.scoreEmoji}>{timeExpired ? '⏰' : '✅'}</div>
+          <div className={styles.scoreTitle}>
+            {timeExpired ? 'Time Expired — Response Submitted!' : 'Response Submitted!'}
+          </div>
+          <div className={styles.scoreQuiz}>{quiz?.title}</div>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '14.5px', maxWidth: '460px', margin: '12px auto 22px', lineHeight: 1.6 }}>
+            Thank you for participating! Your response has been recorded. Scores and answers for this private quiz are kept hidden and will be shared by the organizers.
+          </p>
+          <div className={styles.scoreActions}>
+            <button className={styles.btnPrimary} onClick={onTakeAnother}>
+              Back to Quizzes
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className={styles.container}>

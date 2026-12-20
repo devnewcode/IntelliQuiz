@@ -117,9 +117,9 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
 
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '10px',
-            alignItems: 'end',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+            gap: '12px',
+            alignItems: 'start',
             padding: '10px 12px',
             background: 'rgba(0, 0, 0, 0.15)',
             borderRadius: 'var(--radius-sm)',
@@ -173,7 +173,7 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <label className={styles.label} style={{ fontSize: '11px', margin: 0 }}>
-                Access Mode
+                Quiz Visibility
               </label>
               <div style={{ display: 'flex', background: 'rgba(0,0,0,0.25)', borderRadius: 'var(--radius-xs)', padding: '2px', border: '1px solid var(--border-subtle)' }}>
                 <button
@@ -190,7 +190,7 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
                     cursor: 'pointer'
                   }}
                   onClick={() => onChange({ ...newQuiz, isPublic: false })}>
-                  Private
+                  Private (Code)
                 </button>
                 <button
                   type="button"
@@ -206,14 +206,19 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
                     cursor: 'pointer'
                   }}
                   onClick={() => onChange({ ...newQuiz, isPublic: true })}>
-                  Public
+                  Public (Listed)
                 </button>
               </div>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-dim)', lineHeight: 1.35 }}>
+                {newQuiz.isPublic
+                  ? 'Listed on /play & student dashboard; shows scorecard after submit.'
+                  : 'Event / Exam mode: code or link only, and hides scores after submit.'}
+              </span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <label className={styles.label} style={{ fontSize: '11px', margin: 0 }}>
-                Quiz Code
+                Quiz Code (For Link / QR)
               </label>
               <div style={{ display: 'flex', gap: '4px' }}>
                 <input
@@ -222,7 +227,7 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
                   type="text"
                   value={newQuiz.quizCode || ''}
                   onChange={e => onChange({ ...newQuiz, quizCode: e.target.value.toUpperCase() })}
-                  placeholder="CODE"
+                  placeholder="e.g. YF2026"
                   disabled={isSubmitting}
                 />
                 <button
@@ -233,24 +238,30 @@ export default function CreateQuizForm({ newQuiz, onChange, isSubmitting }) {
                   Auto
                 </button>
               </div>
+              <span style={{ fontSize: '10.5px', color: 'var(--text-dim)', lineHeight: 1.35 }}>
+                {newQuiz.quizCode
+                  ? <>Direct link: <code style={{ color: 'var(--primary-300)' }}>/play?code={newQuiz.quizCode}</code></>
+                  : 'Leave blank to auto-generate a code on save.'}
+              </span>
             </div>
 
-            {newQuiz.isPublic && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <label className={styles.label} style={{ fontSize: '11px', margin: 0 }}>
-                  Passcode (Optional)
-                </label>
-                <input
-                  className={styles.input}
-                  style={{ padding: '6px 8px', fontSize: '12px' }}
-                  type="text"
-                  value={newQuiz.passcode || ''}
-                  onChange={e => onChange({ ...newQuiz, passcode: e.target.value })}
-                  placeholder="Optional"
-                  disabled={isSubmitting}
-                />
-              </div>
-            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <label className={styles.label} style={{ fontSize: '11px', margin: 0 }}>
+                Entry Passcode (Optional)
+              </label>
+              <input
+                className={styles.input}
+                style={{ padding: '6px 8px', fontSize: '12px' }}
+                type="text"
+                value={newQuiz.passcode || ''}
+                onChange={e => onChange({ ...newQuiz, passcode: e.target.value })}
+                placeholder="Leave blank for none"
+                disabled={isSubmitting}
+              />
+              <span style={{ fontSize: '10.5px', color: 'var(--text-dim)', lineHeight: 1.35 }}>
+                Optional extra password required before starting.
+              </span>
+            </div>
           </div>
         </div>
       )}

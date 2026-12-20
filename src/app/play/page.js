@@ -86,6 +86,7 @@ function PlayContent() {
   const [score, setScore] = useState(0)
   const [correctAnswersCount, setCorrectAnswersCount] = useState(0)
   const [totalQuestionsCount, setTotalQuestionsCount] = useState(0)
+  const [hideScorecard, setHideScorecard] = useState(false)
   const [timeTaken, setTimeTaken] = useState(0)
   const [submittedAt, setSubmittedAt] = useState(null)
 
@@ -170,8 +171,10 @@ function PlayContent() {
 
       if (res.ok && data.success && data.result) {
         clearPlayProgress(dataQuiz._id)
-        setScore(data.result.score)
-        setCorrectAnswersCount(data.result.correctAnswers)
+        const shouldHide = Boolean(data.result.hideResults || dataQuiz.isPublic === false)
+        setHideScorecard(shouldHide)
+        setScore(data.result.score ?? 0)
+        setCorrectAnswersCount(data.result.correctAnswers ?? 0)
         setTotalQuestionsCount(data.result.totalQuestions || dataQuiz.questions?.length || 0)
         setSubmittedAt(data.result.completedAt || new Date().toISOString())
         setScreen('results')
@@ -897,20 +900,23 @@ function PlayContent() {
   }
 
   // ────────────────────────────────────────────────────────
-  // RESULTS SCREEN (Option A: Score + Summary, No Answer-Key Leak)
+  // RESULTS SCREEN
   // ────────────────────────────────────────────────────────
   if (screen === 'results' && quiz) {
     const totalQuestions = totalQuestionsCount || quiz.questions?.length || 0
     const wrongAnswersCount = Math.max(0, totalQuestions - correctAnswersCount)
     const gradeInfo = getGradeInfo(score)
     const avgTimePerQuestion = timeTaken > 0 && totalQuestions > 0 ? Math.round(timeTaken / totalQuestions) : null
-    const isCodeOrPrivateQuiz = Boolean(codeParam || codeQuiz || quiz.isPublic === false)
+    const isPrivateEventQuiz = Boolean(hideScorecard || quiz.isPublic === false)
+    const isCodeOrPrivateQuiz = Boolean(codeParam || codeQuiz || isPrivateEventQuiz)
 
     return (
       <div className={quizStyles.container}>
 
         <div className={quizStyles.nav}>
-          <h1 className={quizStyles.navTitle}>Quiz Results</h1>
+          <h1 className={quizStyles.navTitle}>
+            {isPrivateEventQuiz ? 'Response Submitted' : 'Quiz Results'}
+          </h1>
           <div className={quizStyles.navRight}>
             <span className={quizStyles.navUser}>{guestName}</span>
             {!isCodeOrPrivateQuiz && (
@@ -920,38 +926,47 @@ function PlayContent() {
         </div>
 
         <div className={quizStyles.scoreCard}>
-          <div className={quizStyles.scoreEmoji}>{timeExpired ? '⏰' : getScoreEmoji(score)}</div>
+          <div className={quizStyles.scoreEmoji}>
+            {timeExpired ? '⏰' : isPrivateEventQuiz ? '✅' : getScoreEmoji(score)}
+          </div>
           <div className={quizStyles.scoreTitle}>
-            {timeExpired ? 'Time Expired — Submitted!' : 'Quiz Completed!'}
+            {isPrivateEventQuiz
+              ? (timeExpired ? 'Time Expired — Response Submitted!' : 'Response Submitted!')
+              : (timeExpired ? 'Time Expired — Quiz Completed!' : 'Quiz Completed!')}
           </div>
           <div className={quizStyles.scoreQuiz}>{quiz.title}</div>
-          <div className={quizStyles.scoreBig}>{score}%</div>
 
-          <div className={quizStyles.gradeBadge}>
-            <span>{gradeInfo.grade}</span>
-            <span className={quizStyles.gradeLabel}>• {gradeInfo.label}</span>
-          </div>
+          {!isPrivateEventQuiz && (
+            <>
+              <div className={quizStyles.scoreBig}>{score}%</div>
 
-          <div className={quizStyles.scoreStats}>
-            <div className={quizStyles.scoreStat}>
-              <span className={quizStyles.scoreStatVal}>{correctAnswersCount}</span>
-              <span className={quizStyles.scoreStatLbl}>Correct</span>
-            </div>
-            <div className={quizStyles.scoreStat}>
-              <span className={quizStyles.scoreStatVal}>{wrongAnswersCount}</span>
-              <span className={quizStyles.scoreStatLbl}>Wrong</span>
-            </div>
-            <div className={quizStyles.scoreStat}>
-              <span className={quizStyles.scoreStatVal}>{Math.floor(timeTaken / 60)}m {timeTaken % 60}s</span>
-              <span className={quizStyles.scoreStatLbl}>Total Time</span>
-            </div>
-            {avgTimePerQuestion && (
-              <div className={quizStyles.scoreStat}>
-                <span className={quizStyles.scoreStatVal}>~{avgTimePerQuestion}s</span>
-                <span className={quizStyles.scoreStatLbl}>Avg / Q</span>
+              <div className={quizStyles.gradeBadge}>
+                <span>{gradeInfo.grade}</span>
+                <span className={quizStyles.gradeLabel}>• {gradeInfo.label}</span>
               </div>
-            )}
-          </div>
+
+              <div className={quizStyles.scoreStats}>
+                <div className={quizStyles.scoreStat}>
+                  <span className={quizStyles.scoreStatVal}>{correctAnswersCount}</span>
+                  <span className={quizStyles.scoreStatLbl}>Correct</span>
+                </div>
+                <div className={quizStyles.scoreStat}>
+                  <span className={quizStyles.scoreStatVal}>{wrongAnswersCount}</span>
+                  <span className={quizStyles.scoreStatLbl}>Wrong</span>
+                </div>
+                <div className={quizStyles.scoreStat}>
+                  <span className={quizStyles.scoreStatVal}>{Math.floor(timeTaken / 60)}m {timeTaken % 60}s</span>
+                  <span className={quizStyles.scoreStatLbl}>Total Time</span>
+                </div>
+                {avgTimePerQuestion && (
+                  <div className={quizStyles.scoreStat}>
+                    <span className={quizStyles.scoreStatVal}>~{avgTimePerQuestion}s</span>
+                    <span className={quizStyles.scoreStatLbl}>Avg / Q</span>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           <div className={styles.receiptCard}>
             <div className={styles.receiptBadge}>✓ Response Recorded</div>
@@ -970,6 +985,12 @@ function PlayContent() {
                   <div className={styles.receiptValue}>{guestEmail.trim()}</div>
                 </div>
               )}
+              {isPrivateEventQuiz && (
+                <div>
+                  <span className={styles.receiptLabel}>Time Taken</span>
+                  <div className={styles.receiptValue}>{Math.floor(timeTaken / 60)}m {timeTaken % 60}s</div>
+                </div>
+              )}
               {submittedAt && (
                 <div>
                   <span className={styles.receiptLabel}>Submitted At</span>
@@ -980,7 +1001,9 @@ function PlayContent() {
               )}
             </div>
             <p className={styles.receiptNote}>
-              Thank you for participating! Answer keys are kept hidden while the event is live.
+              {isPrivateEventQuiz
+                ? 'Thank you for participating! Your response has been saved. Results will be announced by the organizers.'
+                : 'Thank you for participating! Answer keys are kept hidden while the quiz is live.'}
             </p>
           </div>
 
