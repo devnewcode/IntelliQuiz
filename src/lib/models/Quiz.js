@@ -47,6 +47,10 @@ const QuizSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
+  closedAt: {
+    type: Date,
+    default: null
+  },
   category: {
     type: String,
     default: 'General'

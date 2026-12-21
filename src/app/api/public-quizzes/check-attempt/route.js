@@ -3,10 +3,11 @@ import dbConnect from '../../../../lib/mongodb'
 import Quiz from '../../../../lib/models/Quiz'
 import Result from '../../../../lib/models/Result'
 import { normalizePhone, isValidPhone } from '../../../../lib/phone'
+import { signAttemptToken } from '../../../../lib/attemptToken'
 
 export async function POST(request) {
   try {
-    const { quizId, guestPhone } = await request.json()
+    const { quizId, guestPhone, passcode } = await request.json()
 
     if (!quizId) {
       return NextResponse.json({ message: 'Quiz ID is required' }, { status: 400 })
@@ -23,7 +24,7 @@ export async function POST(request) {
 
     await dbConnect()
 
-    const quiz = await Quiz.findOne({ _id: quizId, isActive: true }).select('acceptingResponses')
+    const quiz = await Quiz.findOne({ _id: quizId, isActive: true }).select('acceptingResponses passcode')
     if (!quiz) {
       return NextResponse.json({ message: 'Quiz not found' }, { status: 404 })
     }
@@ -38,6 +39,18 @@ export async function POST(request) {
       )
     }
 
+    if (quiz.passcode && quiz.passcode.trim() !== '') {
+      if ((passcode || '').trim() !== quiz.passcode.trim()) {
+        return NextResponse.json(
+          {
+            invalidPasscode: true,
+            message: 'Incorrect passcode for this quiz'
+          },
+          { status: 403 }
+        )
+      }
+    }
+
     const existing = await Result.findOne({ quiz: quizId, guestPhone: normalizedPhone })
       .select('_id score correctAnswers totalQuestions completedAt')
 
@@ -48,7 +61,13 @@ export async function POST(request) {
       })
     }
 
-    return NextResponse.json({ alreadyAttempted: false })
+    const attemptToken = signAttemptToken({
+      quizId,
+      guestPhone: normalizedPhone,
+      startedAt: Date.now()
+    })
+
+    return NextResponse.json({ alreadyAttempted: false, attemptToken })
   } catch (error) {
     console.error('Check attempt error:', error)
     return NextResponse.json(

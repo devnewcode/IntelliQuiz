@@ -5,6 +5,7 @@ import Quiz from '@/lib/models/Quiz'
 import { verifyActiveUser } from '../../../lib/auth'
 import { gradeQuiz } from '../../../lib/scoring'
 import { normalizePhone, isValidPhone, isValidOptionalEmail } from '../../../lib/phone'
+import { verifyAttemptToken, isWithinGraceWindow } from '../../../lib/attemptToken'
 
 export async function GET(request) {
   try {
@@ -81,7 +82,7 @@ export async function POST(request) {
     const decoded = await verifyActiveUser(request)
 
     const body = await request.json()
-    const { quizId, answers, timeTaken, guestName, guestPhone, guestEmail } = body
+    const { quizId, answers, timeTaken, guestName, guestPhone, guestEmail, attemptToken } = body
 
     const cleanName = (guestName || '').trim()
     const cleanEmail = (guestEmail || '').trim().toLowerCase()
@@ -111,9 +112,37 @@ export async function POST(request) {
       return NextResponse.json({ message: 'Quiz not found' }, { status: 404 })
     }
 
+    const attemptPayload = attemptToken ? verifyAttemptToken(attemptToken) : null
+    const matchesUserToken = Boolean(
+      attemptPayload &&
+      decoded?.id &&
+      attemptPayload.userId &&
+      String(attemptPayload.userId) === String(decoded.id)
+    )
+    const matchesGuestToken = Boolean(
+      attemptPayload &&
+      attemptPayload.guestPhone &&
+      (!normalizedPhone || attemptPayload.guestPhone === normalizedPhone)
+    )
+    const isMatchingAttemptToken = Boolean(
+      attemptPayload &&
+      String(attemptPayload.quizId) === String(quizId) &&
+      (matchesUserToken || matchesGuestToken)
+    )
+
     if (quiz.acceptingResponses === false) {
+      const allowedViaGrace = isMatchingAttemptToken && isWithinGraceWindow({ quiz, attemptPayload })
+      if (!allowedViaGrace) {
+        return NextResponse.json(
+          { closed: true, message: 'This quiz is currently closed and no longer accepting responses.' },
+          { status: 403 }
+        )
+      }
+    }
+
+    if (!decoded && quiz.passcode && quiz.passcode.trim() !== '' && !isMatchingAttemptToken) {
       return NextResponse.json(
-        { closed: true, message: 'This quiz is currently closed and no longer accepting responses.' },
+        { message: 'Valid passcode verification is required to submit this quiz.' },
         { status: 403 }
       )
     }
@@ -147,6 +176,10 @@ export async function POST(request) {
     // All grading logic lives in scoring.js
     const { score, correctCount, totalQuestions, review } = gradeQuiz(quiz.questions, answers)
 
+    const serverTimeTaken = isMatchingAttemptToken
+      ? Math.max(1, Math.floor((Date.now() - attemptPayload.startedAt) / 1000))
+      : (timeTaken || 0)
+
     const resultDoc = await Result.create({
       quiz: quizId,
       user: decoded?.id || null,
@@ -158,7 +191,7 @@ export async function POST(request) {
       score,
       totalQuestions,
       correctAnswers: correctCount,
-      timeTaken: timeTaken || 0,
+      timeTaken: serverTimeTaken,
       guestName: cleanName,
       guestPhone: normalizedPhone,
       guestEmail: cleanEmail,
@@ -175,7 +208,7 @@ export async function POST(request) {
         score,
         correctAnswers: correctCount,
         totalQuestions,
-        timeTaken: timeTaken || 0,
+        timeTaken: serverTimeTaken,
         completedAt: resultDoc.completedAt,
         ...(!hideAnswers && decoded ? { review } : {}),
       },

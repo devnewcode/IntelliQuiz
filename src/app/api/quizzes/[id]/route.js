@@ -59,7 +59,9 @@ export async function PUT(request, context) {
       timeLimit: timeLimit || 30,
       timerEnabled: timerEnabled !== false,
       isPublic: Boolean(isPublic),
-      ...(typeof acceptingResponses === 'boolean' ? { acceptingResponses } : {}),
+      ...(typeof acceptingResponses === 'boolean'
+        ? { acceptingResponses, closedAt: acceptingResponses ? null : new Date() }
+        : {}),
       passcode: passcode || '',
       questions
     }
@@ -187,7 +189,12 @@ export async function PATCH(request, context) {
 
     const updatedQuiz = await Quiz.findOneAndUpdate(
       filter,
-      { $set: { acceptingResponses } },
+      {
+        $set: {
+          acceptingResponses,
+          closedAt: acceptingResponses ? null : new Date()
+        }
+      },
       { new: true }
     ).populate('createdBy', 'name username')
 

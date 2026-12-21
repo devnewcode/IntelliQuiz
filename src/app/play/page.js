@@ -51,6 +51,38 @@ function loadPlayProgress(quizId) {
   }
 }
 
+function findSavedProgressByCode(quizCode) {
+  if (typeof window === 'undefined' || !quizCode) return null
+  const clean = quizCode.trim().toUpperCase()
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(PROGRESS_KEY_PREFIX)) continue
+      const parsed = JSON.parse(localStorage.getItem(k) || 'null')
+      if (parsed?.quizMeta?.quizCode?.toUpperCase() === clean && parsed?.attemptToken) {
+        return parsed
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function extractQuizMeta(q) {
+  if (!q) return null
+  return {
+    _id: q._id,
+    title: q.title,
+    category: q.category,
+    difficulty: q.difficulty,
+    timeLimit: q.timeLimit,
+    timerEnabled: q.timerEnabled,
+    isPublic: q.isPublic,
+    quizCode: q.quizCode,
+  }
+}
+
 function PlayContent() {
   const searchParams = useSearchParams()
   const codeParam = searchParams ? searchParams.get('code') : ''
@@ -82,6 +114,8 @@ function PlayContent() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false)
+  const [tabSwitchCount, setTabSwitchCount] = useState(0)
+  const [showTabWarning, setShowTabWarning] = useState(false)
 
   const [score, setScore] = useState(0)
   const [correctAnswersCount, setCorrectAnswersCount] = useState(0)
@@ -90,12 +124,19 @@ function PlayContent() {
   const [submittedAt, setSubmittedAt] = useState(null)
 
   const answersRef = useRef({})
+  const quizRef = useRef(null)
   const startTimeRef = useRef(null)
+  const attemptTokenRef = useRef(null)
   const timerRef = useRef(null)
   const isSubmittingRef = useRef(false)
+  const timeExpiredRef = useRef(false)
+  const tabSwitchCountRef = useRef(0)
+  const submitQuizRef = useRef(null)
   const guestInfoRef = useRef({ name: '', phone: '', email: '' })
 
   useEffect(() => { answersRef.current = answers }, [answers])
+  useEffect(() => { quizRef.current = quiz }, [quiz])
+  useEffect(() => { timeExpiredRef.current = timeExpired }, [timeExpired])
   useEffect(() => {
     guestInfoRef.current = {
       name: guestName,
@@ -163,20 +204,24 @@ function PlayContent() {
           timeTaken: taken,
           guestName: info.name.trim(),
           guestPhone: normalizePhone(info.phone),
-          guestEmail: info.email.trim()
+          guestEmail: info.email.trim(),
+          attemptToken: attemptTokenRef.current
         })
       })
       const data = await res.json()
 
       if (res.ok && data.success && data.result) {
         clearPlayProgress(dataQuiz._id)
+        attemptTokenRef.current = null
         setScore(data.result.score ?? 0)
         setCorrectAnswersCount(data.result.correctAnswers ?? 0)
         setTotalQuestionsCount(data.result.totalQuestions || dataQuiz.questions?.length || 0)
+        setTimeTaken(data.result.timeTaken ?? taken)
         setSubmittedAt(data.result.completedAt || new Date().toISOString())
         setScreen('results')
       } else if (res.status === 409 || res.status === 403) {
         clearPlayProgress(dataQuiz._id)
+        attemptTokenRef.current = null
         setSubmitError(data.message || 'This quiz cannot accept your submission.')
       } else {
         setSubmitError(data.message || 'Could not save your submission. Please tap Retry Submit.')
@@ -189,6 +234,30 @@ function PlayContent() {
       setIsSubmitting(false)
     }
   }, [stopTimer])
+
+  submitQuizRef.current = submitQuiz
+
+  // Anti-cheat: 2-strike tab-switch detection on active quiz
+  useEffect(() => {
+    if (screen !== 'quiz' || !quiz) return
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (isSubmittingRef.current || timeExpiredRef.current) return
+        const next = tabSwitchCountRef.current + 1
+        tabSwitchCountRef.current = next
+        setTabSwitchCount(next)
+        if (next === 1) {
+          setShowTabWarning(true)
+        } else if (next >= 2) {
+          submitQuizRef.current?.(quizRef.current, answersRef.current, false)
+        }
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => document.removeEventListener('visibilitychange', handleVisibility)
+  }, [screen, quiz])
 
   const startCountdown = useCallback((quizObj, initialSeconds) => {
     stopTimer()
@@ -227,6 +296,11 @@ function PlayContent() {
       Math.min(saved.currentQuestionIndex || 0, Math.max(0, restoredQuiz.questions.length - 1))
     )
     startTimeRef.current = saved.startTime
+    attemptTokenRef.current = saved.attemptToken || attemptTokenRef.current
+    const savedTabSwitches = saved.tabSwitchCount || 0
+    tabSwitchCountRef.current = savedTabSwitches
+    setTabSwitchCount(savedTabSwitches)
+    setShowTabWarning(savedTabSwitches === 1)
     setSubmitError('')
     setShowUnansweredConfirm(false)
     setScreen('quiz')
@@ -265,9 +339,16 @@ function PlayContent() {
         setSelectedQuizId(data.quiz._id)
         restoreSessionIfAvailable(data.quiz)
       } else {
-        setCodeQuiz(null)
-        setSelectedQuizId('')
-        setCodeError(data.message || `No active quiz found with code "${clean}"`)
+        const savedInProgress = res.status === 403 ? findSavedProgressByCode(clean) : null
+        if (savedInProgress?.quizMeta) {
+          setCodeQuiz(savedInProgress.quizMeta)
+          setSelectedQuizId(savedInProgress.quizMeta._id)
+          restoreSessionIfAvailable(savedInProgress.quizMeta)
+        } else {
+          setCodeQuiz(null)
+          setSelectedQuizId('')
+          setCodeError(data.message || `No active quiz found with code "${clean}"`)
+        }
       }
     } catch (e) {
       console.error('Failed to load quiz by code:', e)
@@ -288,24 +369,27 @@ function PlayContent() {
     if (screen !== 'quiz' || !quiz?._id || !startTimeRef.current) return
     savePlayProgress(quiz._id, {
       quizId: quiz._id,
+      quizMeta: extractQuizMeta(quiz),
       guestName: guestName.trim(),
       guestPhone: normalizePhone(guestPhone),
       guestEmail: guestEmail.trim(),
       questions: quiz.questions,
       answers,
       startTime: startTimeRef.current,
+      attemptToken: attemptTokenRef.current,
+      tabSwitchCount,
       currentQuestionIndex
     })
-  }, [screen, quiz, answers, currentQuestionIndex, guestName, guestPhone, guestEmail])
+  }, [screen, quiz, answers, currentQuestionIndex, tabSwitchCount, guestName, guestPhone, guestEmail])
 
   const handleAnswer = useCallback((questionId, optionIndex) => {
-    if (isSubmitting || timeExpired) return
+    if (isSubmitting || timeExpired || tabSwitchCountRef.current >= 2) return
     setSubmitError('')
     setAnswers((prev) => ({ ...prev, [questionId]: optionIndex }))
   }, [isSubmitting, timeExpired])
 
   useEffect(() => {
-    if (screen !== 'quiz' || !quiz || isSubmitting || timeExpired) return
+    if (screen !== 'quiz' || !quiz || isSubmitting || timeExpired || tabSwitchCount >= 2) return
 
     const currentQuestion = quiz.questions[currentQuestionIndex]
     if (!currentQuestion) return
@@ -340,7 +424,7 @@ function PlayContent() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [screen, quiz, currentQuestionIndex, isSubmitting, timeExpired, handleAnswer])
+  }, [screen, quiz, currentQuestionIndex, isSubmitting, timeExpired, tabSwitchCount, handleAnswer])
 
   const shuffleArray = (arr) => [...arr].sort(() => Math.random() - 0.5)
 
@@ -366,16 +450,22 @@ function PlayContent() {
     isSubmittingRef.current = false
     setSubmitError('')
     setShowUnansweredConfirm(false)
+    tabSwitchCountRef.current = 0
+    setTabSwitchCount(0)
+    setShowTabWarning(false)
     setScreen('quiz')
 
     savePlayProgress(selectedQuiz._id, {
       quizId: selectedQuiz._id,
+      quizMeta: extractQuizMeta(selectedQuiz),
       guestName: guestName.trim(),
       guestPhone: normalizePhone(guestPhone),
       guestEmail: guestEmail.trim(),
       questions: shuffledQuestions,
       answers: {},
       startTime: now,
+      attemptToken: attemptTokenRef.current,
+      tabSwitchCount: 0,
       currentQuestionIndex: 0
     })
 
@@ -433,7 +523,8 @@ function PlayContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           quizId: selectedQuiz._id,
-          guestPhone: normalizePhone(guestPhone)
+          guestPhone: normalizePhone(guestPhone),
+          passcode
         })
       })
       const checkData = await checkRes.json()
@@ -446,10 +537,13 @@ function PlayContent() {
 
       if (checkData.alreadyAttempted) {
         clearPlayProgress(selectedQuiz._id)
+        attemptTokenRef.current = null
         setEntryError(checkData.message || 'You have already submitted this quiz with this phone number.')
         setIsCheckingStart(false)
         return
       }
+
+      attemptTokenRef.current = checkData.attemptToken || null
     } catch {
       setEntryError('Network error while starting. Please check your connection and try again.')
       setIsCheckingStart(false)
@@ -465,11 +559,15 @@ function PlayContent() {
     stopTimer()
     clearPlayProgress(quiz?._id)
     startTimeRef.current = null
+    attemptTokenRef.current = null
     setScreen('entry')
     setQuiz(null)
     setAnswers({})
     setSubmitError('')
     setShowUnansweredConfirm(false)
+    tabSwitchCountRef.current = 0
+    setTabSwitchCount(0)
+    setShowTabWarning(false)
     if (!codeParam) {
       setSelectedQuizId('')
     }
@@ -730,6 +828,7 @@ function PlayContent() {
     const progress = ((currentQuestionIndex + 1) / quiz.questions.length) * 100
     const answeredCount = Object.keys(answers).length
     const remainingCount = (quiz.questions.length || 0) - answeredCount
+    const isAttemptLocked = isSubmitting || timeExpired || tabSwitchCount >= 2
 
     return (
       <div
@@ -737,6 +836,12 @@ function PlayContent() {
         onCopy={(e) => e.preventDefault()}
         onPaste={(e) => e.preventDefault()}
         onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && ['c', 'v', 'u', 's'].includes(e.key.toLowerCase())) {
+            e.preventDefault()
+          }
+          if (e.key === 'F12') e.preventDefault()
+        }}
       >
         <div className={quizStyles.nav}>
           <h1 className={quizStyles.navTitle}>{quiz.title}</h1>
@@ -758,6 +863,20 @@ function PlayContent() {
         )}
         {timeExpired && !submitError && (
           <div className={quizStyles.alertExpired}>⏰ Time expired! Submitting your quiz...</div>
+        )}
+        {tabSwitchCount >= 2 && !timeExpired && !submitError && (
+          <div className={quizStyles.alertExpired}>🚫 Tab-switch limit reached (2/2)! Submitting your quiz...</div>
+        )}
+        {showTabWarning && tabSwitchCount < 2 && (
+          <div className={quizStyles.alertWarning}>
+            ⚠️ Warning ({tabSwitchCount}/2) — You switched tabs! One more switch will auto-submit your quiz (last chance).
+            <button
+              type="button"
+              onClick={() => setShowTabWarning(false)}
+              style={{ marginLeft: 12, cursor: 'pointer', fontWeight: 700, background: 'transparent', border: '1px solid currentColor', color: 'inherit', borderRadius: 6, padding: '2px 8px' }}>
+              Dismiss
+            </button>
+          </div>
         )}
 
         {submitError && (
@@ -810,7 +929,7 @@ function PlayContent() {
               <button
                 key={i}
                 className={`${quizStyles.dot} ${i === currentQuestionIndex ? quizStyles.dotCurrent : ''} ${answers[qid] !== undefined && i !== currentQuestionIndex ? quizStyles.dotAnswered : ''}`}
-                onClick={() => !isSubmitting && !timeExpired && setCurrentQuestionIndex(i)}>
+                onClick={() => !isAttemptLocked && setCurrentQuestionIndex(i)}>
                 {i + 1}
               </button>
             )
@@ -838,7 +957,7 @@ function PlayContent() {
               return (
                 <div
                   key={i}
-                  className={`${quizStyles.optionItem} ${isSelected ? quizStyles.optionSelected : ''} ${isSubmitting || timeExpired ? quizStyles.optionDisabled : ''}`}
+                  className={`${quizStyles.optionItem} ${isSelected ? quizStyles.optionSelected : ''} ${isAttemptLocked ? quizStyles.optionDisabled : ''}`}
                   onClick={() => handleAnswer(questionId, i)}>
                   <span className={quizStyles.optionLetterBadge}>
                     {OPTION_KEYS[i] || i + 1}
@@ -860,7 +979,7 @@ function PlayContent() {
               setShowUnansweredConfirm(false)
               setCurrentQuestionIndex((p) => p - 1)
             }}
-            disabled={currentQuestionIndex === 0 || isSubmitting || timeExpired}>
+            disabled={currentQuestionIndex === 0 || isAttemptLocked}>
             ← Previous
           </button>
 
@@ -875,14 +994,14 @@ function PlayContent() {
                 setShowUnansweredConfirm(false)
                 setCurrentQuestionIndex((p) => p + 1)
               }}
-              disabled={isSubmitting || timeExpired}>
+              disabled={isAttemptLocked}>
               Next →
             </button>
           ) : (
             <button
               className={quizStyles.btnSubmit}
               onClick={handleAttemptSubmit}
-              disabled={isSubmitting || timeExpired}>
+              disabled={isAttemptLocked}>
               {isSubmitting ? '⏳ Submitting...' : '✓ Submit Quiz'}
             </button>
           )}

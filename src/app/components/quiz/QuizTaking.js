@@ -11,6 +11,7 @@ export default function QuizTaking({
   timeLeft,
   timeExpired,
   isSubmitting,
+  submitError = '',
   showTabWarning,
   tabSwitchCount,
   onAnswer,
@@ -18,6 +19,7 @@ export default function QuizTaking({
   onPrev,
   onNavigateTo,
   onSubmit,
+  onRetrySubmit,
   onExit,
   onDismissWarning,
 }) {
@@ -29,6 +31,7 @@ export default function QuizTaking({
   const progress = quiz?.questions?.length ? ((currentQuestionIndex + 1) / quiz.questions.length) * 100 : 0
   const answeredCount = Object.keys(answers).length
   const remainingCount = (quiz?.questions?.length || 0) - answeredCount
+  const isAttemptLocked = isSubmitting || timeExpired || tabSwitchCount >= 2
 
   const toggleFlag = (qid) => {
     setFlagged(prev => ({ ...prev, [qid]: !prev[qid] }))
@@ -55,7 +58,7 @@ export default function QuizTaking({
   }
 
   useEffect(() => {
-    if (!currentQuestion || isSubmitting || timeExpired) return
+    if (!currentQuestion || isAttemptLocked) return
 
     const handleKeyDown = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return
@@ -87,7 +90,7 @@ export default function QuizTaking({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentQuestion, currentQuestionIndex, questionId, isSubmitting, timeExpired, quiz?.questions?.length, onAnswer, onNext, onPrev])
+  }, [currentQuestion, currentQuestionIndex, questionId, isAttemptLocked, quiz?.questions?.length, onAnswer, onNext, onPrev])
 
   if (!currentQuestion) {
     return (
@@ -127,7 +130,7 @@ export default function QuizTaking({
               ⏰ {formatTime(timeLeft)}
             </span>
           )}
-          <button className={styles.navBtnDanger} onClick={onExit}>
+          <button className={styles.navBtnDanger} onClick={onExit} disabled={isSubmitting}>
             Exit Quiz
           </button>
         </div>
@@ -137,8 +140,25 @@ export default function QuizTaking({
       {quiz.timerEnabled && timeLeft !== null && timeLeft < 300 && !timeExpired && (
         <div className={styles.alertWarning}>⚠️ Less than 5 minutes remaining!</div>
       )}
-      {timeExpired && (
+      {timeExpired && !submitError && (
         <div className={styles.alertExpired}>⏰ Time expired! Submitting your quiz...</div>
+      )}
+      {tabSwitchCount >= 2 && !timeExpired && !submitError && (
+        <div className={styles.alertExpired}>🚫 Tab-switch limit reached (2/2)! Submitting your quiz...</div>
+      )}
+      {submitError && (
+        <div className={styles.submitRetryBanner}>
+          <div>
+            <strong>Submission failed:</strong> {submitError}
+          </div>
+          <button
+            type="button"
+            className={styles.retrySubmitBtn}
+            onClick={onRetrySubmit || onSubmit}
+            disabled={isSubmitting}>
+            {isSubmitting ? 'Retrying…' : '↻ Retry Submit'}
+          </button>
+        </div>
       )}
       {showTabWarning && tabSwitchCount < 2 && (
         <div className={styles.alertWarning}>
@@ -172,7 +192,7 @@ export default function QuizTaking({
                 ${isFlagged ? styles.dotFlagged : ''}
               `}
               title={`Question ${i + 1}${isFlagged ? ' (Flagged)' : ''}${isAnswered ? ' (Answered)' : ''}`}
-              onClick={() => !isSubmitting && !timeExpired && onNavigateTo(i)}>
+              onClick={() => !isAttemptLocked && onNavigateTo(i)}>
               {isFlagged ? `🚩${i + 1}` : i + 1}
             </button>
           )
@@ -212,7 +232,7 @@ export default function QuizTaking({
                 key={i}
                 className={`${styles.optionItem}
                   ${isSelected ? styles.optionSelected : ''}
-                  ${isSubmitting || timeExpired ? styles.optionDisabled : ''}
+                  ${isAttemptLocked ? styles.optionDisabled : ''}
                 `}
                 onClick={() => onAnswer(questionId, i)}>
                 <span className={styles.optionLetterBadge}>
@@ -233,7 +253,7 @@ export default function QuizTaking({
         <button
           className={styles.btnNav}
           onClick={onPrev}
-          disabled={currentQuestionIndex === 0 || isSubmitting || timeExpired}>
+          disabled={currentQuestionIndex === 0 || isAttemptLocked}>
           ← Previous
         </button>
 
@@ -245,14 +265,14 @@ export default function QuizTaking({
           <button
             className={styles.btnNav}
             onClick={onNext}
-            disabled={isSubmitting || timeExpired}>
+            disabled={isAttemptLocked}>
             Next →
           </button>
         ) : (
           <button
             className={styles.btnSubmit}
             onClick={handleOpenConfirm}
-            disabled={isSubmitting || timeExpired}>
+            disabled={isAttemptLocked}>
             {isSubmitting ? '⏳ Submitting...' : '✓ Submit Quiz'}
           </button>
         )}
